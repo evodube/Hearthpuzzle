@@ -464,8 +464,16 @@ namespace Puzzles
 					}
 				}
 			}
-			const auto& pick = fresh.empty() ? pictures[std::uniform_int_distribution<std::size_t>(0, pictures.size() - 1)(g_rng)] :
-			                                   *fresh[std::uniform_int_distribution<std::size_t>(0, fresh.size() - 1)(g_rng)];
+			if (fresh.empty()) {
+				// no repeats: a picture makes one puzzle at a time (in a shop, on the road, in your pack, on a wall)
+				static std::size_t s_told = 0;
+				if (s_told != pictures.size()) {
+					s_told = pictures.size();
+					spdlog::info("Every picture ({}) is already a puzzle: no new ones until more are added (or one's gone)", pictures.size());
+				}
+				return -1;
+			}
+			const auto& pick = *fresh[std::uniform_int_distribution<std::size_t>(0, fresh.size() - 1)(g_rng)];
 			// mostly medium; extra large is rarer
 			const int roll = std::uniform_int_distribution<int>(0, 99)(g_rng);
 			const int size = roll < 25 ? 0 : roll < 62 ? 1 : roll < 87 ? 2 : 3;
