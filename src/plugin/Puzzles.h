@@ -45,6 +45,7 @@ namespace Puzzles
 	// A hung frame (any thread: the work runs on the main thread)
 	void ChangeFrame(int a_slot, RE::ObjectRefHandle a_frame, int a_style, std::function<void(RE::ObjectRefHandle)> a_done);
 	void ScaleFrame(RE::ObjectRefHandle a_frame, float a_scale);
+	void SetStyle(int a_slot, int a_style);  // the frame it's offered in next (the hang dialog's choice)
 	void NudgeFrame(RE::ObjectRefHandle a_frame, float a_distance);  // + = away from the wall
 
 	// From the table (any thread: the game's part runs on the main thread)

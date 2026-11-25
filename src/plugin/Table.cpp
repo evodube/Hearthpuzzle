@@ -16,18 +16,22 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <sstream>
+
 namespace Table
 {
 	namespace
 	{
 		constexpr const char* kMenuName = "HearthpuzzleTable";
-		constexpr int         kEsc = 0x01, kTab = 0x0F, kSpace = 0x39, kE = 0x12, kF = 0x21;
+		constexpr int kEsc = 0x01, kTab = 0x0F, kSpace = 0x39, kE = 0x12, kF = 0x21, kL = 0x26, kEnter = 0x1C, kLeft = 0xCB, kRight = 0xCD,
+		              kMinus = 0x0C, kEquals = 0x0D, kNumMinus = 0x4A, kNumPlus = 0x4E;
 
 		enum class Mode
 		{
 			None,
 			Puzzle,
-			Frame
+			Frame,  // a hung frame's menu
+			Hang    // choosing the frame for a finished puzzle, before it's placed
 		};
 
 		ImTextureID TexId(void* a_p) { return (ImTextureID)(std::uintptr_t)a_p; }
@@ -55,10 +59,14 @@ namespace Table
 			std::vector<std::uint8_t> px;
 			int                       w = 0, h = 0;
 			void*                     tex = nullptr;
+			float hx0 = 0.0f, hy0 = 0.0f, hx1 = 0.0f, hy1 = 0.0f;  // the cut-out (Hearthframe's holes.txt), in its pixels
 		};
 		std::map<int, Preview> g_previews;  // frame index -> picture
 		int                    g_frameIndex = -1;  // the frame it hangs in now
-		bool                   g_choosing = false;  // the frame list open
+		int                    g_pick = 0;          // the hang dialog's frame (in its shape's list)
+		bool                   g_scrollTo = true;   // bring the chosen frame into view
+		bool                   g_changing = false;  // a frame being swapped on the wall
+		float                  g_changeT = 0.0f;
 		void*                     g_tex = nullptr;
 		std::vector<void*>        g_trash;  // textures to free on the render thread
 		jig::Puzzle               g_puzzle;
@@ -79,9 +87,6 @@ namespace Table
 		float g_time = 0.0f;
 		std::atomic<bool> g_closing{ false };
 
-		ImFont* g_fontTitle = nullptr;
-		ImFont* g_fontUi = nullptr;
-		ImFont* g_fontBold = nullptr;
 
 		// ------------------------------------------------------------------ the menu: pauses the game, blurs it
 		bool g_blurred = false, g_hidHud = false;
@@ -102,7 +107,7 @@ namespace Table
 			{
 				switch (a_message.type.get()) {
 				case RE::UI_MESSAGE_TYPE::kShow:
-					if (!g_blurred) {
+					if (!g_blurred && g_mode != Mode::Frame) {  // (a hung frame's menu leaves the wall in sight)
 						g_blurred = true;
 						if (auto* blur = RE::UIBlurManager::GetSingleton()) {
 							blur->IncrementBlurCount();
@@ -183,7 +188,7 @@ namespace Table
 					}
 				}
 				g_previews.clear();
-				g_choosing = false;
+				g_changing = false;
 				g_drag = -1;
 				g_panning = false;
 				++g_token;
@@ -212,9 +217,10 @@ namespace Table
 		}
 
 		// ------------------------------------------------------------------ loading (a worker)
-		void Load(std::uint32_t a_token, Puzzles::View a_v, bool a_frame)
+		void Load(std::uint32_t a_token, Puzzles::View a_v, Mode a_mode)
 		{
-			std::thread([a_token, v = std::move(a_v), a_frame] {
+			std::thread([a_token, v = std::move(a_v), a_mode] {
+				const bool       a_frame = a_mode != Mode::Puzzle;
 				Pictures::Loaded pic;
 				std::string      err;
 				const bool       ok = Pictures::Load(v.picture, a_frame ? 1024 : Config::Get().pictureSize, v.known ? v.shape : -1, pic, err);
@@ -233,6 +239,11 @@ namespace Table
 					if (!started) {
 						pz.Scatter(v.seed);
 					}
+				} else if (ok && v.cols > 0 && v.rows > 0 && v.known && v.shape == pic.shape) {
+					// a framed one: cut as it was (its seams, in the frame menu's big preview)
+					float bw = 1000.0f, bh = 1000.0f;
+					Puzzles::BoardSize(pic.shape, bw, bh);
+					pz.Cut(v.cols, v.rows, bw, bh, v.seed);
 				}
 				// the frame menu: the pictures of the frames of this shape
 				std::map<int, Preview> previews;
@@ -240,6 +251,19 @@ namespace Table
 					std::error_code ec;
 					const auto      dir = std::filesystem::absolute(std::filesystem::path(L"Data\\SKSE\\Plugins\\Hearthpuzzle\\FramePreviews"), ec);
 					const auto&     sh = Frames::kShapes[Frames::ClampShape(v.shape)];
+					// where the picture goes in each: "<stem> <w> <h> <x0> <y0> <x1> <y1>"
+					std::map<std::string, std::array<float, 6>> holes;
+					if (std::ifstream in(dir / L"holes.txt"); in) {
+						std::string line;
+						while (std::getline(in, line)) {
+							std::istringstream    ss(line);
+							std::string           stem;
+							std::array<float, 6> hv{};
+							if (ss >> stem >> hv[0] >> hv[1] >> hv[2] >> hv[3] >> hv[4] >> hv[5]) {
+								holes[stem] = hv;
+							}
+						}
+					}
 					for (int i = sh.first; i < sh.first + sh.count; ++i) {
 						int         w = 0, h = 0;
 						bool        nf = false;
@@ -249,6 +273,19 @@ namespace Table
 							Preview pv;
 							pv.w = w;
 							pv.h = h;
+							if (const auto hi = holes.find(Frames::kStems[i]); hi != holes.end() && hi->second[0] > 0.0f) {
+								// (in the listed size's pixels: scaled to the file's)
+								const float kx = w / hi->second[0], ky = h / hi->second[1];
+								pv.hx0 = hi->second[2] * kx;
+								pv.hy0 = hi->second[3] * ky;
+								pv.hx1 = hi->second[4] * kx;
+								pv.hy1 = hi->second[5] * ky;
+							} else {
+								pv.hx0 = w * 0.13f;
+								pv.hy0 = h * 0.16f;
+								pv.hx1 = w * 0.87f;
+								pv.hy1 = h * 0.84f;
+							}
 							pv.px.assign(px, px + static_cast<std::size_t>(w) * h * 4);
 							Dds::FreePixels(px);
 							previews[i] = std::move(pv);
@@ -269,8 +306,8 @@ namespace Table
 				g_pw = pic.w;
 				g_ph = pic.h;
 				g_shape = pic.shape;
+				g_puzzle = std::move(pz);
 				if (!a_frame) {
-					g_puzzle = std::move(pz);
 					g_started = started;
 					g_complete = g_puzzle.Complete();
 				}
@@ -310,7 +347,10 @@ namespace Table
 				token = ++g_token;
 				g_frameScale = 1.0f;
 				g_frameIndex = -1;
-				g_choosing = false;
+				g_changing = false;
+				g_scrollTo = true;
+				g_pick = Frames::ClampStyle(v.shape, v.style >= 0 ? v.style : Config::Get().defaultFrame);
+				g_shape = v.shape;
 				if (auto ref = a_ref.get()) {
 					g_frameScale = ref->GetReferenceRuntimeData().refScale / 100.0f;
 					g_frameIndex = Puzzles::FrameIndexOf(ref->GetBaseObject());
@@ -318,33 +358,354 @@ namespace Table
 			}
 			Overlay::SetOpen(true);
 			ShowMenu(true);
-			Load(token, std::move(v), a_mode == Mode::Frame);
+			Load(token, std::move(v), a_mode);
 			return true;
 		}
 
-		// ------------------------------------------------------------------ drawing (render thread, g_mtx held)
-		ImVec2 ToScreen(jig::V2 a_b)
+		// ------------------------------------------------------------------ the look: Skyrim's own interface, as SkyrimYacht's.
+		// Off-white condensed capitals over smoke-black gradients, thin rules that fade at the ends, key prompts beside the
+		// buttons. Laid out at 1080p sizes and scaled with the screen (g_ui).
+		struct Fonts
+		{
+			ImFont *sans = nullptr, *tiny = nullptr, *key = nullptr, *menu = nullptr, *toast = nullptr, *title = nullptr, *titleSm = nullptr;
+		} F;
+		float g_ui = 1.0f;
+
+		constexpr ImU32 kWhite = IM_COL32(241, 238, 232, 255);
+		constexpr ImU32 kGrey = IM_COL32(162, 157, 148, 255);
+		constexpr ImU32 kDimC = IM_COL32(102, 98, 91, 255);
+		constexpr ImU32 kBlack = IM_COL32(0, 0, 0, 255);
+
+		float S(float a_px) { return a_px * g_ui; }
+		ImU32 Alpha(ImU32 a_col, float a_a)
+		{
+			const int a = static_cast<int>(((a_col >> IM_COL32_A_SHIFT) & 0xFF) * std::clamp(a_a, 0.0f, 1.0f));
+			return (a_col & ~IM_COL32_A_MASK) | (static_cast<ImU32>(a) << IM_COL32_A_SHIFT);
+		}
+		std::string Upper(std::string a_s)
+		{
+			for (auto& c : a_s) {
+				c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+			}
+			return a_s;
+		}
+
+		// text with letter-spacing (tracking, in em), drawn a character at a time
+		float Measure(ImFont* a_f, const std::string& a_s, float a_track)
+		{
+			if (!a_f) {
+				return 0.0f;
+			}
+			float       w = 0.0f;
+			const char* p = a_s.c_str();
+			const char* end = p + a_s.size();
+			while (p < end) {
+				const unsigned char c = static_cast<unsigned char>(*p);
+				const int           len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+				w += a_f->CalcTextSizeA(a_f->FontSize, FLT_MAX, 0.0f, p, (std::min)(p + len, end)).x + a_track * a_f->FontSize;
+				p += len;
+			}
+			return w;
+		}
+		float Text(ImDrawList* a_dl, ImFont* a_f, ImVec2 a_pos, ImU32 a_col, const std::string& a_s, float a_track = 0.0f, float a_shadow = 0.0f)
+		{
+			if (!a_f) {
+				return 0.0f;
+			}
+			const float size = a_f->FontSize;
+			float       x = a_pos.x;
+			const char* p = a_s.c_str();
+			const char* end = p + a_s.size();
+			while (p < end) {
+				const unsigned char c = static_cast<unsigned char>(*p);
+				const int           len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+				const char*         q = (std::min)(p + len, end);
+				if (a_shadow > 0.0f) {
+					a_dl->AddText(a_f, size, ImVec2(x + 1, a_pos.y + S(1.5f)), Alpha(kBlack, a_shadow * ((a_col >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f), p, q);
+				}
+				a_dl->AddText(a_f, size, ImVec2(x, a_pos.y), a_col, p, q);
+				x += a_f->CalcTextSizeA(size, FLT_MAX, 0.0f, p, q).x + a_track * size;
+				p = q;
+			}
+			return x - a_pos.x;
+		}
+		float MeasureC(ImFont* a_f, const std::string& a_s, float a_track) { return Measure(a_f, a_s, a_track) - (a_f ? a_track * a_f->FontSize : 0.0f); }
+		void  TextC(ImDrawList* a_dl, ImFont* a_f, float a_cx, float a_y, ImU32 a_col, const std::string& a_s, float a_track = 0.0f, float a_shadow = 0.0f)
+		{
+			Text(a_dl, a_f, ImVec2(a_cx - MeasureC(a_f, a_s, a_track) * 0.5f, a_y), a_col, a_s, a_track, a_shadow);
+		}
+		void Glow(ImDrawList* a_dl, ImFont* a_f, ImVec2 a_pos, ImU32 a_col, const std::string& a_s, float a_track, float a_r)
+		{
+			for (int k = 0; k < 8; ++k) {
+				const float a = k * 0.785f;
+				Text(a_dl, a_f, ImVec2(a_pos.x + std::cos(a) * a_r, a_pos.y + std::sin(a) * a_r), a_col, a_s, a_track);
+			}
+		}
+		// a thin rule that fades at both ends
+		void FadeRule(ImDrawList* a_dl, float a_x0, float a_x1, float a_y, float a_alpha = 0.62f)
+		{
+			const ImU32 c = Alpha(kWhite, a_alpha), t = Alpha(kWhite, 0.0f);
+			const float a = a_x0 + (a_x1 - a_x0) * 0.18f, b = a_x0 + (a_x1 - a_x0) * 0.82f;
+			a_dl->AddRectFilledMultiColor(ImVec2(a_x0, a_y), ImVec2(a, a_y + 1), t, c, c, t);
+			a_dl->AddRectFilled(ImVec2(a, a_y), ImVec2(b, a_y + 1), c);
+			a_dl->AddRectFilledMultiColor(ImVec2(b, a_y), ImVec2(a_x1, a_y + 1), c, t, t, c);
+		}
+		void Diamond(ImDrawList* a_dl, ImVec2 a_c, float a_r, ImU32 a_fill, ImU32 a_line)
+		{
+			const ImVec2 p[4] = { { a_c.x, a_c.y - a_r }, { a_c.x + a_r, a_c.y }, { a_c.x, a_c.y + a_r }, { a_c.x - a_r, a_c.y } };
+			if (a_fill) {
+				a_dl->AddQuadFilled(p[0], p[1], p[2], p[3], a_fill);
+			}
+			if (a_line) {
+				a_dl->AddQuad(p[0], p[1], p[2], p[3], a_line, 1.0f);
+			}
+		}
+		void DiamondRule(ImDrawList* a_dl, float a_cx, float a_y, float a_w, float a_alpha = 1.0f)
+		{
+			FadeRule(a_dl, a_cx - a_w * 0.5f, a_cx + a_w * 0.5f, a_y, 0.62f * a_alpha);
+			Diamond(a_dl, ImVec2(a_cx, a_y + 0.5f), S(5), Alpha(kBlack, a_alpha), Alpha(kWhite, a_alpha));
+		}
+		// a soft shadow under a panel
+		void Shadow(ImDrawList* a_dl, ImVec2 a_a, ImVec2 a_b, float a_r, float a_alpha)
+		{
+			for (int k = 6; k >= 1; --k) {
+				const float g = a_r * k / 6.0f;
+				a_dl->AddRectFilled(ImVec2(a_a.x - g * 0.4f, a_a.y + g * 0.3f), ImVec2(a_b.x + g * 0.4f, a_b.y + g), Alpha(kBlack, a_alpha / 6.0f), g);
+			}
+		}
+		// a message box: smoke black between two rules, with brackets at the sides
+		void MsgBox(ImDrawList* a_dl, ImVec2 a, ImVec2 b)
+		{
+			Shadow(a_dl, a, b, S(30), 0.7f);
+			a_dl->AddRectFilledMultiColor(a, b, IM_COL32(0, 0, 0, 219), IM_COL32(0, 0, 0, 219), IM_COL32(0, 0, 0, 199), IM_COL32(0, 0, 0, 199));
+			a_dl->AddLine(a, ImVec2(b.x, a.y), Alpha(kWhite, 0.62f));
+			a_dl->AddLine(ImVec2(a.x, b.y), b, Alpha(kWhite, 0.62f));
+			const ImU32 br = Alpha(kWhite, 0.45f);
+			const float i = S(6), bw = S(10);
+			a_dl->AddLine(ImVec2(a.x + i + bw, a.y + i), ImVec2(a.x + i, a.y + i), br);
+			a_dl->AddLine(ImVec2(a.x + i, a.y + i), ImVec2(a.x + i, b.y - i), br);
+			a_dl->AddLine(ImVec2(a.x + i, b.y - i), ImVec2(a.x + i + bw, b.y - i), br);
+			a_dl->AddLine(ImVec2(b.x - i - bw, a.y + i), ImVec2(b.x - i, a.y + i), br);
+			a_dl->AddLine(ImVec2(b.x - i, a.y + i), ImVec2(b.x - i, b.y - i), br);
+			a_dl->AddLine(ImVec2(b.x - i, b.y - i), ImVec2(b.x - i - bw, b.y - i), br);
+		}
+		// the world behind a full-screen menu: darker, most at the edges
+		void Vignette(ImDrawList* a_dl, float W, float H)
+		{
+			const ImU32 b = kBlack, t = Alpha(kBlack, 0.0f);
+			a_dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), Alpha(b, 0.42f));
+			a_dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(W, H * 0.14f), Alpha(b, 0.45f), Alpha(b, 0.45f), t, t);
+			a_dl->AddRectFilledMultiColor(ImVec2(0, H * 0.72f), ImVec2(W, H), t, t, Alpha(b, 0.7f), Alpha(b, 0.7f));
+			a_dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(W * 0.3f, H), Alpha(b, 0.45f), t, t, Alpha(b, 0.45f));
+			a_dl->AddRectFilledMultiColor(ImVec2(W * 0.7f, 0), ImVec2(W, H), t, Alpha(b, 0.45f), Alpha(b, 0.45f), t);
+		}
+		void Spinner(ImDrawList* a_dl, ImVec2 a_c, float a_r)
+		{
+			const float a = g_time * 5.2f;
+			a_dl->PathArcTo(a_c, a_r, a, a + 1.4f);
+			a_dl->PathStroke(kWhite, 0, 1.5f * g_ui);
+			a_dl->PathArcTo(a_c, a_r, a + 3.14f, a + 4.54f);
+			a_dl->PathStroke(kWhite, 0, 1.5f * g_ui);
+		}
+		// a key, as the game shows it beside a prompt
+		// (the arrow keys are "LEFT", "RIGHT", "UP", "DOWN": drawn as arrows, the font has none)
+		int Arrow(const char* a_k)
+		{
+			if (!a_k) {
+				return -1;
+			}
+			const std::string_view k(a_k);
+			return k == "LEFT" ? 0 : k == "RIGHT" ? 1 : k == "UP" ? 2 : k == "DOWN" ? 3 : -1;
+		}
+		float KeyCapW(const char* a_k)
+		{
+			if (!a_k) {
+				return 0.0f;
+			}
+			return Arrow(a_k) >= 0 ? S(22) : (std::max)(S(22), MeasureC(F.key, a_k, 0.06f) + S(12));
+		}
+		void KeyCap(ImDrawList* a_dl, ImVec2 a_leftMid, const char* a_k, ImU32 a_col)
+		{
+			const float  w = KeyCapW(a_k), h = S(21);
+			const ImVec2 a(a_leftMid.x, a_leftMid.y - h * 0.5f), b(a_leftMid.x + w, a_leftMid.y + h * 0.5f);
+			a_dl->AddRectFilled(a, b, Alpha(kBlack, 0.45f), S(3));
+			a_dl->AddRect(a, b, Alpha(a_col, 0.75f), S(3), 0, 1.0f);
+			const ImVec2 c((a.x + b.x) * 0.5f, a_leftMid.y);
+			const float  r = S(4.5f);
+			switch (Arrow(a_k)) {
+			case 0: a_dl->AddTriangleFilled(ImVec2(c.x - r, c.y), ImVec2(c.x + r * 0.7f, c.y - r), ImVec2(c.x + r * 0.7f, c.y + r), a_col); break;
+			case 1: a_dl->AddTriangleFilled(ImVec2(c.x + r, c.y), ImVec2(c.x - r * 0.7f, c.y + r), ImVec2(c.x - r * 0.7f, c.y - r), a_col); break;
+			case 2: a_dl->AddTriangleFilled(ImVec2(c.x, c.y - r), ImVec2(c.x + r, c.y + r * 0.7f), ImVec2(c.x - r, c.y + r * 0.7f), a_col); break;
+			case 3: a_dl->AddTriangleFilled(ImVec2(c.x, c.y + r), ImVec2(c.x - r, c.y - r * 0.7f), ImVec2(c.x + r, c.y - r * 0.7f), a_col); break;
+			default: TextC(a_dl, F.key, c.x, a_leftMid.y - F.key->FontSize * 0.5f - S(0.5f), a_col, a_k, 0.06f); break;
+			}
+		}
+		// the mouse: 0 the left button lit, 1 the right, 2 the wheel
+		void MouseIcon(ImDrawList* a_dl, ImVec2 a, int a_which, ImU32 a_col)
+		{
+			const float  iw = S(15), ih = S(22), r = S(7.5f), top = S(9);
+			const ImVec2 b(a.x + iw, a.y + ih);
+			if (a_which == 0) {
+				a_dl->AddRectFilled(a, ImVec2(a.x + iw * 0.5f, a.y + top), a_col, r, ImDrawFlags_RoundCornersTopLeft);
+			} else if (a_which == 1) {
+				a_dl->AddRectFilled(ImVec2(a.x + iw * 0.5f, a.y), ImVec2(b.x, a.y + top), a_col, r, ImDrawFlags_RoundCornersTopRight);
+			} else {
+				a_dl->AddRectFilled(ImVec2(a.x + iw * 0.5f - S(1.5f), a.y + S(3)), ImVec2(a.x + iw * 0.5f + S(1.5f), a.y + top - S(1)), a_col, S(1.5f));
+			}
+			a_dl->AddRect(a, b, a_col, r, 0, 1.3f * g_ui);
+			if (a_which != 2) {
+				a_dl->AddLine(ImVec2(a.x + iw * 0.5f, a.y), ImVec2(a.x + iw * 0.5f, a.y + top), a_col, 1.0f);
+			}
+		}
+
+		ImGuiWindowFlags kBare = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground |
+		                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav;
+		// an invisible window over a rectangle, so its buttons take the mouse (and the table under it doesn't)
+		bool BeginArea(const char* a_id, ImVec2 a_pos, ImVec2 a_size)
+		{
+			ImGui::SetNextWindowPos(a_pos);
+			ImGui::SetNextWindowSize(a_size);
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+			const bool open = ImGui::Begin(a_id, nullptr, kBare);
+			ImGui::PopStyleVar(2);
+			return open;
+		}
+		// an invisible hit area (inside BeginArea). Silent: no ticks on hover, the table's sounds are few on purpose
+		bool Clicked(const char* a_id, ImVec2 a_min, ImVec2 a_max, bool* a_hovered = nullptr, bool a_enabled = true)
+		{
+			ImGui::SetCursorScreenPos(a_min);
+			const bool r = ImGui::InvisibleButton(a_id, ImVec2((std::max)(1.0f, a_max.x - a_min.x), (std::max)(1.0f, a_max.y - a_min.y)));
+			if (a_hovered) {
+				*a_hovered = ImGui::IsItemHovered() && a_enabled;
+			}
+			return r && a_enabled;
+		}
+
+		// Skyrim's menu button: grey capitals that brighten, with a short line either side, on hover; its key beside it
+		struct Btn
+		{
+			std::string label;
+			const char* key = nullptr;
+			bool        danger = false;
+			bool        enabled = true;
+		};
+		constexpr float kTrack = 0.2f;
+		float BtnTextW(const Btn& a_b) { return MeasureC(F.menu, Upper(a_b.label), kTrack) + (a_b.key ? KeyCapW(a_b.key) + S(9) : 0.0f); }
+		float BtnW(const Btn& a_b) { return BtnTextW(a_b) + S(44); }
+		float BtnH() { return F.menu->FontSize + S(12); }
+		bool  MenuButton(const char* a_id, const Btn& a_b, float a_cx, float a_y)
+		{
+			auto*       dl = ImGui::GetWindowDrawList();
+			const auto  text = Upper(a_b.label);
+			const float w = BtnW(a_b), h = BtnH();
+			bool        hov = false;
+			const bool  r = Clicked(a_id, ImVec2(a_cx - w * 0.5f, a_y), ImVec2(a_cx + w * 0.5f, a_y + h), &hov, a_b.enabled);
+			const ImU32 col = !a_b.enabled ? kDimC : hov ? (a_b.danger ? IM_COL32(244, 185, 169, 255) : IM_COL32(255, 255, 255, 255)) : kGrey;
+			float       x = a_cx - BtnTextW(a_b) * 0.5f;
+			if (a_b.key) {
+				KeyCap(dl, ImVec2(x, a_y + h * 0.5f), a_b.key, a_b.enabled ? (hov ? kWhite : kGrey) : kDimC);
+				x += KeyCapW(a_b.key) + S(9);
+			}
+			if (hov) {
+				const ImU32 lc = a_b.danger ? IM_COL32(208, 106, 82, 255) : kWhite;
+				Glow(dl, F.menu, ImVec2(x, a_y + S(6)), Alpha(lc, 0.06f), text, kTrack, S(3));
+				dl->AddRectFilled(ImVec2(a_cx - w * 0.5f, a_y + h * 0.5f), ImVec2(a_cx - w * 0.5f + S(12), a_y + h * 0.5f + 1), lc);
+				dl->AddRectFilled(ImVec2(a_cx + w * 0.5f - S(12), a_y + h * 0.5f), ImVec2(a_cx + w * 0.5f, a_y + h * 0.5f + 1), lc);
+			}
+			Text(dl, F.menu, ImVec2(x, a_y + S(6)), col, text, kTrack, 0.6f);
+			return r;
+		}
+		float RowW(const std::vector<Btn>& a_items, float a_gap)
+		{
+			float w = 0.0f;
+			for (const auto& b : a_items) {
+				w += BtnW(b);
+			}
+			return w + a_gap * static_cast<float>(a_items.empty() ? 0 : a_items.size() - 1);
+		}
+		// a row of menu buttons, centred; the one pressed or -1
+		int MenuButtons(const char* a_id, const std::vector<Btn>& a_items, float a_cx, float a_y, float a_gap)
+		{
+			float x = a_cx - RowW(a_items, a_gap) * 0.5f;
+			int   hit = -1;
+			for (int k = 0; k < static_cast<int>(a_items.size()); ++k) {
+				ImGui::PushID(k);
+				const float w = BtnW(a_items[k]);
+				if (MenuButton(a_id, a_items[k], x + w * 0.5f, a_y)) {
+					hit = k;
+				}
+				ImGui::PopID();
+				x += w + a_gap;
+			}
+			return hit;
+		}
+		// a row of buttons in its own little window (so it takes the mouse there and nowhere else)
+		int ButtonRow(const char* a_id, const std::vector<Btn>& a_items, float a_cx, float a_y, float a_gap)
+		{
+			const float w = RowW(a_items, a_gap) + S(8);
+			int         hit = -1;
+			if (BeginArea(a_id, ImVec2(a_cx - w * 0.5f, a_y), ImVec2(w, BtnH()))) {
+				hit = MenuButtons(a_id, a_items, a_cx, a_y, a_gap);
+			}
+			ImGui::End();
+			return hit;
+		}
+
+		// What the mouse does, along the bottom: the mouse with the button lit, then the words, a few to a line
+		void HintLine(ImDrawList* a_dl, float W, float a_y, const std::vector<std::pair<int, std::string>>& a_items)
+		{
+			const float iw = S(15), gap = S(9), sep = S(34);
+			float       total = 0.0f;
+			for (const auto& [icon, s] : a_items) {
+				total += (icon >= 0 ? iw + gap : 0.0f) + MeasureC(F.sans, s, 0.05f);
+			}
+			total += sep * static_cast<float>(a_items.empty() ? 0 : a_items.size() - 1);
+			float x = W * 0.5f - total * 0.5f;
+			for (const auto& [icon, s] : a_items) {
+				if (icon >= 0) {
+					MouseIcon(a_dl, ImVec2(x, a_y), icon, kGrey);
+					x += iw + gap;
+				}
+				x += Text(a_dl, F.sans, ImVec2(x, a_y + (S(22) - F.sans->FontSize) * 0.5f), kGrey, s, 0.05f, 0.9f) - 0.05f * F.sans->FontSize + sep;
+			}
+		}
+
+		// ------------------------------------------------------------------ the view: where the table sits on the screen.
+		// It keeps to the middle, clear of the edges, with the dock (title, buttons, what the mouse does) under it.
+		constexpr float kDockH = 190.0f;  // (1080p) from the bottom of the table's room to the bottom of the screen
+		ImVec2 g_roomA, g_roomB;           // the table's room this frame
+
+		void Room()
 		{
 			const auto& io = ImGui::GetIO();
-			return { (a_b.x - g_cx) * g_zoom + io.DisplaySize.x * 0.5f, (a_b.y - g_cy) * g_zoom + io.DisplaySize.y * 0.5f };
+			const float W = io.DisplaySize.x, H = io.DisplaySize.y;
+			g_roomA = ImVec2(W * 0.12f, S(58));
+			g_roomB = ImVec2(W * 0.88f, H - S(kDockH));
+		}
+		ImVec2 Anchor() { return (g_roomA + g_roomB) * 0.5f; }
+
+		ImVec2 ToScreen(jig::V2 a_b)
+		{
+			const ImVec2 c = Anchor();
+			return { (a_b.x - g_cx) * g_zoom + c.x, (a_b.y - g_cy) * g_zoom + c.y };
 		}
 
 		jig::V2 ToBoard(ImVec2 a_s)
 		{
-			const auto& io = ImGui::GetIO();
-			return { (a_s.x - io.DisplaySize.x * 0.5f) / g_zoom + g_cx, (a_s.y - io.DisplaySize.y * 0.5f) / g_zoom + g_cy };
+			const ImVec2 c = Anchor();
+			return { (a_s.x - c.x) / g_zoom + g_cx, (a_s.y - c.y) / g_zoom + g_cy };
 		}
 
 		void FitView()
 		{
-			const auto& io = ImGui::GetIO();
+			Room();
 			const auto  tmin = g_puzzle.TableMin(), tmax = g_puzzle.TableMax();
-			const float top = 70.0f * (std::max)(1.0f, io.DisplaySize.y / 1080.0f) * Config::Get().uiScale;
-			const float w = tmax.x - tmin.x, h = tmax.y - tmin.y;
-			g_fitZoom = (std::min)(io.DisplaySize.x * 0.97f / w, (io.DisplaySize.y - top) * 0.96f / h);
+			const float w = (tmax.x - tmin.x) * 1.04f, h = (tmax.y - tmin.y) * 1.04f;  // (the rim's pad)
+			g_fitZoom = (std::min)((g_roomB.x - g_roomA.x - S(24)) / w, (g_roomB.y - g_roomA.y - S(24)) / h);
 			g_zoom = g_fitZoom;
 			g_cx = (tmin.x + tmax.x) * 0.5f;
-			g_cy = (tmin.y + tmax.y) * 0.5f - top * 0.5f / g_zoom;
+			g_cy = (tmin.y + tmax.y) * 0.5f;
 		}
 
 		std::uint32_t PieceTint(int a_i)
@@ -356,26 +717,44 @@ namespace Table
 			return IM_COL32(v, v, v, 255);
 		}
 
+		// The table: a shadow under it, a dark walnut rim lit along its top, worn green baize, and the board where the
+		// picture goes marked out with fine corner brackets
 		void DrawTable(ImDrawList* a_dl)
 		{
-			const auto& io = ImGui::GetIO();
-			// the room dimmed behind the table
-			a_dl->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(8, 6, 4, 120));
-			const auto  tmin = g_puzzle.TableMin(), tmax = g_puzzle.TableMax();
-			const float pad = 0.02f * (tmax.x - tmin.x);
+			const auto   tmin = g_puzzle.TableMin(), tmax = g_puzzle.TableMax();
+			const float  pad = 0.02f * (tmax.x - tmin.x);
 			const ImVec2 a = ToScreen({ tmin.x - pad, tmin.y - pad }), b = ToScreen({ tmax.x + pad, tmax.y + pad });
-			const float  round = 18.0f * g_zoom / g_fitZoom;
-			// the wooden edge, then the felt
-			a_dl->AddRectFilled(a - ImVec2(10, 10), b + ImVec2(10, 10), IM_COL32(58, 36, 20, 255), round + 6.0f);
-			a_dl->AddRect(a - ImVec2(10, 10), b + ImVec2(10, 10), IM_COL32(120, 84, 46, 255), round + 6.0f, 0, 2.0f);
-			a_dl->AddRectFilledMultiColor(a, b, IM_COL32(34, 66, 54, 255), IM_COL32(30, 60, 50, 255), IM_COL32(22, 46, 38, 255), IM_COL32(26, 52, 43, 255));
-			// the board where the picture goes
+			const float  unit = g_zoom / g_fitZoom;
+			const float  rim = S(11) * (std::min)(2.0f, unit), round = S(10) * (std::min)(2.0f, unit);
+			const ImVec2 ra = a - ImVec2(rim, rim), rb = b + ImVec2(rim, rim);
+			Shadow(a_dl, ra, rb, S(38), 0.85f);
+			a_dl->AddRectFilledMultiColor(ra, rb, IM_COL32(64, 42, 26, 255), IM_COL32(58, 38, 23, 255), IM_COL32(34, 22, 13, 255), IM_COL32(40, 26, 15, 255));
+			a_dl->AddRect(ra, rb, IM_COL32(0, 0, 0, 200), round, 0, 1.5f);
+			a_dl->AddLine(ra + ImVec2(round, 1), ImVec2(rb.x - round, ra.y + 1), IM_COL32(176, 132, 84, 90), 1.0f);  // the lit top edge
+			a_dl->AddRectFilledMultiColor(a, b, IM_COL32(37, 58, 49, 255), IM_COL32(33, 53, 45, 255), IM_COL32(21, 35, 30, 255), IM_COL32(25, 40, 34, 255));
+			// the baize's edges in the rim's shadow
+			const float  e = S(16);
+			const ImU32  d = IM_COL32(0, 0, 0, 120), t = IM_COL32(0, 0, 0, 0);
+			a_dl->AddRectFilledMultiColor(a, ImVec2(b.x, a.y + e), d, d, t, t);
+			a_dl->AddRectFilledMultiColor(a, ImVec2(a.x + e, b.y), d, t, t, d);
+			a_dl->AddRectFilledMultiColor(ImVec2(b.x - e, a.y), b, t, d, d, t);
+			a_dl->AddRectFilledMultiColor(ImVec2(a.x, b.y - e * 0.6f), b, t, t, d, d);
+			a_dl->AddRect(a, b, IM_COL32(0, 0, 0, 160), 0.0f, 0, 1.0f);
+			// the board
 			const ImVec2 b0 = ToScreen({ 0.0f, 0.0f }), b1 = ToScreen({ g_puzzle.BoardW(), g_puzzle.BoardH() });
-			a_dl->AddRectFilled(b0, b1, IM_COL32(18, 36, 30, 255));
+			a_dl->AddRectFilled(b0, b1, IM_COL32(0, 0, 0, 70));
 			if (g_ghost && g_tex) {
-				a_dl->AddImage(TexId(g_tex), b0, b1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 60));
+				a_dl->AddImage(TexId(g_tex), b0, b1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 55));
 			}
-			a_dl->AddRect(b0 - ImVec2(2, 2), b1 + ImVec2(2, 2), IM_COL32(200, 170, 110, 90), 0.0f, 0, 1.5f);
+			a_dl->AddRect(b0 - ImVec2(1, 1), b1 + ImVec2(1, 1), Alpha(kWhite, 0.10f), 0.0f, 0, 1.0f);
+			const ImU32 br = Alpha(kWhite, 0.38f);
+			const float l = (std::min)(S(18) * unit, (b1.x - b0.x) * 0.1f), o = S(4);
+			const ImVec2 c[4] = { b0 - ImVec2(o, o), ImVec2(b1.x + o, b0.y - o), b1 + ImVec2(o, o), ImVec2(b0.x - o, b1.y + o) };
+			const ImVec2 dx[4] = { { 1, 0 }, { -1, 0 }, { -1, 0 }, { 1, 0 } }, dy[4] = { { 0, 1 }, { 0, 1 }, { 0, -1 }, { 0, -1 } };
+			for (int k = 0; k < 4; ++k) {
+				a_dl->AddLine(c[k], c[k] + dx[k] * l, br, 1.0f);
+				a_dl->AddLine(c[k], c[k] + dy[k] * l, br, 1.0f);
+			}
 		}
 
 		void DrawPieces(ImDrawList* a_dl)
@@ -468,99 +847,144 @@ namespace Table
 				a_dl->PopTextureID();
 			}
 		}
-
-		void TopBar()
+		// ------------------------------------------------------------------ the dock under the table, the lid, the banner
+		void Toast(ImDrawList* a_dl, float W, float H)
 		{
-			const auto& io = ImGui::GetIO();
-			ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 10.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-			ImGui::SetNextWindowBgAlpha(0.82f);
-			ImGui::Begin("##top", nullptr,
-				ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
-					ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-			if (g_fontTitle) {
-				ImGui::PushFont(g_fontTitle);
+			if (!g_complete) {
+				return;
 			}
-			ImGui::TextColored(ImVec4(0.95f, 0.84f, 0.58f, 1.0f), "%s", g_title.c_str());
-			if (g_fontTitle) {
-				ImGui::PopFont();
+			const float t = g_time - g_completeT;
+			if (t < 0.0f || t > 3.0f) {
+				return;
 			}
-			const int total = static_cast<int>(g_puzzle.Pieces().size());
-			ImGui::SameLine();
-			ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetStyle().ItemSpacing.y);
-			ImGui::TextDisabled("  %d of %d pieces joined", g_puzzle.Placed(), total);
-			if (ImGui::Button(g_ghost ? "Hide picture (Space)" : "Show picture (Space)")) {
-				g_ghost = !g_ghost;
-			}
-			ImGui::SameLine();
-			if (ImGui::Button(g_lid ? "Hide box lid" : "Box lid")) {
-				g_lid = !g_lid;
-			}
-			ImGui::SameLine();
-			if (ImGui::Button("Gather edges (E)")) {
-				g_puzzle.GatherEdges();
-				g_started = true;
-			}
-			ImGui::SameLine();
-			if (ImGui::Button("Whole table (F)")) {
-				FitView();
-			}
-			ImGui::SameLine();
-			ImGui::TextDisabled(" | ");
-			ImGui::SameLine();
-			if (ImGui::Button("Pack up")) {
-				const int  slot = g_slot;
-				const auto ref = g_ref;
-				RequestClose([slot, ref] { Puzzles::PackUp(slot, ref); });
-			}
-			ImGui::SameLine();
-			if (ImGui::Button("Stop for now (Esc)")) {
-				RequestClose();
-			}
-			ImGui::End();
+			const float       a = t < 0.35f ? t / 0.35f : t > 2.5f ? (3.0f - t) / 0.5f : 1.0f;
+			const std::string text = "PUZZLE COMPLETE";
+			const float       w = MeasureC(F.toast, text, 0.3f) + S(140);
+			const float       rise = (std::min)(t / 0.8f, 1.0f) * S(6);
+			const float       y = H * 0.30f - F.toast->FontSize * 0.5f - rise;
+			// a breath of smoke behind it, so it reads over a bright picture
+			const ImU32 s = Alpha(kBlack, 0.5f * a), z = Alpha(kBlack, 0.0f);
+			const float y0 = y - S(30), y1 = y + F.toast->FontSize + S(30), x0 = W * 0.5f - w * 0.5f, x1 = W * 0.5f + w * 0.5f, m = w * 0.25f;
+			a_dl->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x0 + m, y1), z, s, s, z);
+			a_dl->AddRectFilled(ImVec2(x0 + m, y0), ImVec2(x1 - m, y1), s);
+			a_dl->AddRectFilledMultiColor(ImVec2(x1 - m, y0), ImVec2(x1, y1), s, z, z, s);
+			FadeRule(a_dl, x0, x1, y - S(14), 0.62f * a);
+			FadeRule(a_dl, x0, x1, y + F.toast->FontSize + S(12), 0.62f * a);
+			TextC(a_dl, F.toast, W * 0.5f, y, Alpha(kWhite, a), text, 0.3f, 0.9f);
 		}
 
-		void LidCorner()
+		// the picture on the box's lid, bottom right
+		void LidCorner(ImDrawList* a_dl, float W, float H)
 		{
 			if (!g_lid || !g_tex) {
 				return;
 			}
-			const auto& io = ImGui::GetIO();
 			const float aspect = Frames::Aspect(g_shape);
-			const float h = io.DisplaySize.y * 0.16f;
-			const float w = (std::min)(io.DisplaySize.x * 0.16f, h * aspect);
-			ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 14.0f, io.DisplaySize.y - 14.0f), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
-			ImGui::SetNextWindowBgAlpha(0.9f);
-			ImGui::Begin("##lid", nullptr,
-				ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
-					ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-			ImGui::Image(TexId(g_tex), ImVec2(w, w / aspect));
-			ImGui::End();
+			float       h = S(112), w = h * aspect;
+			if (w > S(190)) {
+				w = S(190);
+				h = w / aspect;
+			}
+			const ImVec2 b(W - S(36), H - S(40)), a(b.x - w, b.y - h);
+			Shadow(a_dl, a, b, S(16), 0.85f);
+			a_dl->AddImage(TexId(g_tex), a, b);
+			a_dl->AddRect(a - ImVec2(1, 1), b + ImVec2(1, 1), Alpha(kWhite, 0.5f), 0.0f, 0, 1.0f);
+			TextC(a_dl, F.tiny, (a.x + b.x) * 0.5f, a.y - S(22), kGrey, "THE LID", 0.32f, 0.8f);
 		}
 
-		void Finished()
+		std::vector<Btn> PlayButtons()
 		{
-			const auto& io = ImGui::GetIO();
-			const float t = std::clamp((g_time - g_completeT) / 0.6f, 0.0f, 1.0f);
-			ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.82f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-			ImGui::SetNextWindowBgAlpha(0.88f * t);
-			ImGui::Begin("##done", nullptr,
-				ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
-					ImGuiWindowFlags_NoNav);
-			if (g_fontTitle) {
-				ImGui::PushFont(g_fontTitle);
+			if (g_complete) {
+				return { { "Frame it", "ENTER" }, { "Stop for now", "ESC" } };
 			}
-			ImGui::TextColored(ImVec4(0.98f, 0.86f, 0.55f, t), "Finished!");
-			if (g_fontTitle) {
-				ImGui::PopFont();
+			return { { g_ghost ? "Hide picture" : "Show picture", "SPACE" }, { "Gather edges", "E" }, { "Reset view", "F" },
+				{ g_lid ? "Hide lid" : "Show lid", "L" }, { "Pack up" }, { "Stop for now", "ESC" } };
+		}
+
+		void FrameIt()
+		{
+			const int  slot = g_slot;
+			const auto ref = g_ref;
+			RequestClose([slot, ref] { Puzzles::Finish(slot, ref); });
+		}
+
+		void PackUp()
+		{
+			const int  slot = g_slot;
+			const auto ref = g_ref;
+			RequestClose([slot, ref] { Puzzles::PackUp(slot, ref); });
+		}
+
+		void ToggleGhost() { g_ghost = !g_ghost; }
+		void GatherEdges()
+		{
+			if (!g_complete) {
+				g_puzzle.GatherEdges();
+				g_started = true;
 			}
-			ImGui::Text("All %d pieces of \"%s\" are in place.", static_cast<int>(g_puzzle.Pieces().size()), g_title.c_str());
-			if (ImGui::Button("Frame it")) {
-				const int  slot = g_slot;
-				const auto ref = g_ref;
-				RequestClose([slot, ref] { Puzzles::Finish(slot, ref); });
+		}
+
+		// what's drawn of the dock behind the pieces: the title, the rule, how far along it is, what the mouse does
+		void DockBehind(ImDrawList* a_dl, float W, float H)
+		{
+			const float cx = W * 0.5f, top = H - S(kDockH);
+			TextC(a_dl, F.title, cx, top + S(12), kWhite, g_title, 0.01f, 0.9f);
+			DiamondRule(a_dl, cx, top + S(54), S(480));
+			const int total = static_cast<int>(g_puzzle.Pieces().size());
+			const auto line = g_complete ? fmt::format("All {} pieces in place", total) : fmt::format("{} of {} pieces joined", g_puzzle.Placed(), total);
+			TextC(a_dl, F.tiny, cx, top + S(66), g_complete ? kWhite : kGrey, Upper(line), 0.3f, 0.8f);
+			if (g_complete) {
+				HintLine(a_dl, W, H - S(42), { { -1, "Frame it to take it with you, ready to hang" } });
+			} else {
+				HintLine(a_dl, W, H - S(42), { { 0, "Drag pieces together" }, { 1, "Move the table" }, { 2, "Zoom" } });
 			}
-			ImGui::SameLine();
-			ImGui::TextDisabled("  (it goes into your pack, ready to hang)");
+		}
+
+		// the buttons, over everything
+		void DockButtons(float W, float H)
+		{
+			const auto items = PlayButtons();
+			const int  hit = ButtonRow("##dock", items, W * 0.5f, H - S(kDockH) + S(94), S(30));
+			if (hit < 0) {
+				return;
+			}
+			if (g_complete) {
+				hit == 0 ? FrameIt() : RequestClose();
+				return;
+			}
+			switch (hit) {
+			case 0: ToggleGhost(); break;
+			case 1: GatherEdges(); break;
+			case 2: FitView(); break;
+			case 3: g_lid = !g_lid; break;
+			case 4: PackUp(); break;
+			default: RequestClose(); break;
+			}
+		}
+
+		// waiting for the picture, or it couldn't be read
+		void Loading(float W, float H)
+		{
+			const bool   err = !g_error.empty();
+			const float  w = S(560), h = err ? S(230) : S(92);
+			const ImVec2 a(W * 0.5f - w * 0.5f, H * 0.45f - h * 0.5f), b(a.x + w, a.y + h);
+			BeginArea("##loading", a, ImVec2(w, h));
+			auto* dl = ImGui::GetWindowDrawList();
+			dl->PushClipRectFullScreen();
+			MsgBox(dl, a, b);
+			if (err) {
+				TextC(dl, F.menu, W * 0.5f, a.y + S(24), kWhite, "THE PICTURE COULDN'T BE READ", 0.2f, 0.7f);
+				dl->AddText(F.sans, F.sans->FontSize, ImVec2(a.x + S(34), a.y + S(68)), kGrey, g_error.c_str(), nullptr, w - S(68));
+				if (MenuButton("##close", { "Close", "ESC" }, W * 0.5f, b.y - S(56))) {
+					RequestClose();
+				}
+			} else {
+				const std::string s = "TIPPING THE PIECES OUT OF THE BOX";
+				const float       tw = MeasureC(F.sans, s, 0.14f), total = tw + S(30);
+				Spinner(dl, ImVec2(W * 0.5f - total * 0.5f + S(8), a.y + h * 0.5f), S(7));
+				Text(dl, F.sans, ImVec2(W * 0.5f - total * 0.5f + S(30), a.y + (h - F.sans->FontSize) * 0.5f), kWhite, s, 0.14f, 0.8f);
+			}
+			dl->PopClipRect();
 			ImGui::End();
 		}
 
@@ -632,47 +1056,33 @@ namespace Table
 				}
 			}
 		}
-
 		void DrawPuzzle()
 		{
-			auto* dl = ImGui::GetBackgroundDrawList();
+			auto*       bg = ImGui::GetBackgroundDrawList();
+			const auto& io = ImGui::GetIO();
+			const float W = io.DisplaySize.x, H = io.DisplaySize.y;
+			Vignette(bg, W, H);
 			if (!g_ready || !g_tex) {
-				const auto& io = ImGui::GetIO();
-				dl->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(8, 6, 4, 140));
-				ImGui::SetNextWindowPos(io.DisplaySize * 0.5f, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-				ImGui::Begin("##loading", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
-				if (!g_error.empty()) {
-					ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.5f, 1.0f), "%s", g_error.c_str());
-					if (ImGui::Button("Close")) {
-						RequestClose();
-					}
-				} else {
-					ImGui::Text("Tipping the pieces out of the box...");
-				}
-				ImGui::End();
+				Loading(W, H);
 				return;
 			}
+			Room();
 			if (g_fit) {
 				g_fit = false;
 				FitView();
 			}
-			DrawTable(dl);
-			DrawPieces(dl);
-			TopBar();
-			LidCorner();
-			if (g_complete) {
-				Finished();
-			}
+			DrawTable(bg);
+			DockBehind(bg, W, H);
+			LidCorner(bg, W, H);
+			DrawPieces(bg);  // (a piece carried over the dock passes over its words)
+			Toast(ImGui::GetForegroundDrawList(), W, H);
+			DockButtons(W, H);
 			PlayInput();
 		}
 
-		// A framed puzzle on a wall, as Hearthframe's frame menu: change the frame, its size, how far off the wall, move it,
-		// take it down
-		void DrawFrameMenu()
+		// ------------------------------------------------------------------ frames: Hearthframe's hang dialog and frame menu
+		void MakePreviewTextures()
 		{
-			const auto& io = ImGui::GetIO();
-			ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(8, 6, 4, 110));
-			// the pictures of the frames, made textures here
 			for (auto& [i, p] : g_previews) {
 				if (!p.tex && !p.px.empty()) {
 					p.tex = Overlay::CreatePictureTexture(p.w, p.h, p.px.data());
@@ -680,119 +1090,309 @@ namespace Table
 					p.px.shrink_to_fit();
 				}
 			}
-			ImGui::SetNextWindowPos(io.DisplaySize * 0.5f, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-			ImGui::SetNextWindowBgAlpha(0.92f);
-			ImGui::Begin("##frame", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
-			if (g_fontTitle) {
-				ImGui::PushFont(g_fontTitle);
+		}
+
+		// The puzzle inside a frame's preview: the picture cropped to fill the cut-out (with the pieces' seams, big), the
+		// frame drawn over it. As Hearthframe's FramedPicture.
+		void FramedPicture(ImDrawList* a_dl, const Preview& a_f, ImVec2 a_a, ImVec2 a_b, bool a_seams)
+		{
+			if (!a_f.tex || a_f.w <= 0 || a_f.h <= 0) {
+				return;
 			}
-			ImGui::TextColored(ImVec4(0.95f, 0.84f, 0.58f, 1.0f), "%s", g_title.c_str());
-			if (g_fontTitle) {
-				ImGui::PopFont();
-			}
-			const int   slot = g_slot;
-			const auto  ref = g_ref;
-			const int   shape = g_frameIndex >= 0 ? Frames::ShapeOf(g_frameIndex) : g_shape;
-			const auto& sh = Frames::kShapes[shape];
-			if (g_frameIndex >= 0) {
-				ImGui::TextDisabled("In a %s frame (%s)", Frames::kStyleNames[g_frameIndex], sh.name);
-			}
-			if (!g_choosing) {
-				if (g_tex) {
-					const float h = io.DisplaySize.y * 0.32f;
-					const float w = (std::min)(io.DisplaySize.x * 0.32f, h * Frames::Aspect(shape));
-					ImGui::Image(TexId(g_tex), ImVec2(w, w / Frames::Aspect(shape)));
-				} else if (!g_error.empty()) {
-					ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.5f, 1.0f), "%s", g_error.c_str());
+			const ImVec2 box = a_b - a_a;
+			const float  s = (std::min)(box.x / a_f.w, box.y / a_f.h);
+			const ImVec2 sz(a_f.w * s, a_f.h * s);
+			const ImVec2 o = a_a + (box - sz) * 0.5f;
+			const ImVec2 h0 = o + ImVec2(a_f.hx0, a_f.hy0) * s - ImVec2(1, 1), h1 = o + ImVec2(a_f.hx1, a_f.hy1) * s + ImVec2(1, 1);
+			if (g_tex && g_pw > 0 && g_ph > 0) {
+				ImVec2      uv0(0, 0), uv1(1, 1);
+				const float pa = static_cast<float>(g_pw) / g_ph, ha = (h1.x - h0.x) / (std::max)(1.0f, h1.y - h0.y);
+				if (pa > ha) {
+					const float k = ha / pa;
+					uv0.x = (1 - k) * 0.5f;
+					uv1.x = 1 - uv0.x;
+				} else {
+					const float k = pa / ha;
+					uv0.y = (1 - k) * 0.5f;
+					uv1.y = 1 - uv0.y;
 				}
-				if (ImGui::Button("Change frame")) {
-					g_choosing = true;
-				}
-				ImGui::SameLine();
-				ImGui::TextDisabled("Size %.0f%%", g_frameScale * 100.0f);
-				ImGui::SameLine();
-				if (ImGui::Button(" - ##size")) {
-					g_frameScale = std::clamp(std::round((g_frameScale - 0.1f) * 10.0f) / 10.0f, 0.3f, 3.0f);
-					Puzzles::ScaleFrame(ref, g_frameScale);
-				}
-				ImGui::SameLine();
-				if (ImGui::Button(" + ##size")) {
-					g_frameScale = std::clamp(std::round((g_frameScale + 0.1f) * 10.0f) / 10.0f, 0.3f, 3.0f);
-					Puzzles::ScaleFrame(ref, g_frameScale);
-				}
-				ImGui::SameLine();
-				if (ImGui::Button("Closer")) {
-					Puzzles::NudgeFrame(ref, -0.25f);
-				}
-				ImGui::SameLine();
-				if (ImGui::Button("Further")) {
-					Puzzles::NudgeFrame(ref, 0.25f);
-				}
-				const float scale = g_frameScale;
-				if (ImGui::Button("Move")) {
-					RequestClose([slot, ref, scale] { Place::BeginFrame(slot, ref, scale); });
-				}
-				ImGui::SameLine();
-				if (ImGui::Button("Take down")) {
-					RequestClose([slot, ref] { Puzzles::TakeDown(slot, ref); });
-				}
-				ImGui::SameLine();
-				if (ImGui::Button("Close (Esc)")) {
-					RequestClose();
+				a_dl->AddImage(TexId(g_tex), h0, h1, uv0, uv1);
+				const auto& pieces = g_puzzle.Pieces();
+				if (a_seams && !pieces.empty()) {
+					// the whole picture's rectangle (the crop runs off its edges), and the cut drawn into it
+					const ImVec2 full((h1.x - h0.x) / (uv1.x - uv0.x), (h1.y - h0.y) / (uv1.y - uv0.y));
+					const ImVec2 r0(h0.x - uv0.x * full.x, h0.y - uv0.y * full.y);
+					const float  bw = g_puzzle.BoardW(), bh = g_puzzle.BoardH();
+					const float  cell = full.x / (std::max)(1, g_puzzle.Cols());
+					const int    alpha = static_cast<int>(std::clamp(cell * 3.0f, 30.0f, 90.0f));
+					a_dl->PushClipRect(h0, h1, true);
+					std::vector<ImVec2> pts;
+					for (const auto& p : pieces) {
+						pts.clear();
+						for (const auto& v : p.outline) {
+							pts.emplace_back(r0.x + (p.home.x + v.x) / bw * full.x, r0.y + (p.home.y + v.y) / bh * full.y);
+						}
+						a_dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), IM_COL32(20, 14, 8, alpha), ImDrawFlags_Closed, 1.0f);
+					}
+					a_dl->PopClipRect();
 				}
 			} else {
-				// the frames of this shape, Hearthframe's pictures of them
-				ImGui::TextUnformatted("Choose a frame:");
-				const float cardW = io.DisplaySize.x * (shape == 0 ? 0.085f : 0.065f);
-				const int   perRow = shape == 0 ? 6 : 7;
-				ImGui::BeginChild("##frames", ImVec2(cardW * perRow + ImGui::GetStyle().ItemSpacing.x * (perRow + 1), io.DisplaySize.y * 0.5f), false);
-				for (int k = 0; k < sh.count; ++k) {
-					const int i = sh.first + k;
-					if (k % perRow != 0) {
-						ImGui::SameLine();
-					}
-					ImGui::BeginGroup();
-					ImGui::PushID(i);
-					const bool current = i == g_frameIndex;
-					const auto it = g_previews.find(i);
-					bool       clicked = false;
-					if (it != g_previews.end() && it->second.tex) {
-						const float ph = cardW * it->second.h / (std::max)(1, it->second.w);
-						if (current) {
-							ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.49f, 0.28f, 1.0f));
+				a_dl->AddRectFilled(h0, h1, IM_COL32(24, 22, 20, 255));
+			}
+			a_dl->AddRectFilledMultiColor(h0, ImVec2(h1.x, h0.y + (h1.y - h0.y) * 0.25f), IM_COL32(0, 0, 0, 70), IM_COL32(0, 0, 0, 70), IM_COL32(0, 0, 0, 0),
+				IM_COL32(0, 0, 0, 0));
+			a_dl->AddImage(TexId(a_f.tex), o, o + sz);
+		}
+
+		std::string FitText(ImFont* a_f, std::string a_s, float a_track, float a_w)
+		{
+			if (MeasureC(a_f, a_s, a_track) <= a_w) {
+				return a_s;
+			}
+			while (a_s.size() > 1 && MeasureC(a_f, a_s + "...", a_track) > a_w) {
+				a_s.pop_back();
+			}
+			return a_s + "...";
+		}
+
+		constexpr float kLabelH = 26.0f;
+		// a frame as a tile: the puzzle in it, the frame's name under it. The one chosen is outlined, a diamond on top.
+		bool FrameTile(ImDrawList* a_dl, int a_index, ImVec2 a_p, float a_tw, float a_th, bool a_sel, bool a_enabled)
+		{
+			ImGui::PushID(a_index);
+			bool       hov = false;
+			const bool clicked = Clicked("##tile", a_p, a_p + ImVec2(a_tw, a_th + S(kLabelH)), &hov, a_enabled);
+			ImGui::PopID();
+			if (!ImGui::IsRectVisible(a_p, a_p + ImVec2(a_tw, a_th + S(kLabelH)))) {
+				return clicked;
+			}
+			const ImVec2 a = a_p, b = a_p + ImVec2(a_tw, a_th);
+			a_dl->AddRectFilledMultiColor(a, b, Alpha(kWhite, a_sel ? 0.08f : hov ? 0.06f : 0.025f), Alpha(kWhite, a_sel ? 0.08f : hov ? 0.06f : 0.025f),
+				Alpha(kWhite, 0.0f), Alpha(kWhite, 0.0f));
+			if (const auto it = g_previews.find(a_index); it != g_previews.end()) {
+				FramedPicture(a_dl, it->second, a + ImVec2(S(10), S(10)), b - ImVec2(S(10), S(10)), false);
+			}
+			a_dl->AddRect(a, b, a_sel ? kWhite : hov ? Alpha(kWhite, 0.55f) : Alpha(kWhite, 0.12f), 0.0f, 0, a_sel ? 1.5f * g_ui : 1.0f);
+			if (a_sel) {
+				Diamond(a_dl, ImVec2((a.x + b.x) * 0.5f, a.y), S(5), kBlack, kWhite);
+			}
+			const auto name = FitText(F.tiny, Upper(Frames::kStyleNames[a_index]), 0.12f, a_tw - S(4));
+			TextC(a_dl, F.tiny, (a.x + b.x) * 0.5f, b.y + S(7), a_sel || hov ? kWhite : kGrey, name, 0.12f, 0.8f);
+			return clicked;
+		}
+
+		// ---- the hang dialog: using the framed puzzle from the pack. A big preview of the chosen frame with the puzzle in
+		// it, every frame of its shape as a tile beside it; choosing one shows it straight away. Then it's placed.
+		void Hang()
+		{
+			const int slot = g_slot, style = g_pick;
+			RequestClose([slot, style] {
+				Puzzles::SetStyle(slot, style);
+				Place::BeginFrame(slot);
+			});
+		}
+
+		int HangShape() { return Frames::ClampShape(g_shape); }
+
+		void StepPick(int a_d)
+		{
+			const auto& sh = Frames::kShapes[HangShape()];
+			g_pick = (g_pick + a_d + sh.count) % sh.count;
+			g_scrollTo = true;
+		}
+
+		void DrawHang()
+		{
+			auto*       bg = ImGui::GetBackgroundDrawList();
+			const auto& io = ImGui::GetIO();
+			const float W = io.DisplaySize.x, H = io.DisplaySize.y;
+			Vignette(bg, W, H);
+			MakePreviewTextures();
+			if (!g_ready) {
+				Loading(W, H);
+				return;
+			}
+			const auto&  sh = Frames::kShapes[HangShape()];
+			const float  w = (std::min)(S(1240), W * 0.94f), h = (std::min)(S(680), H * 0.88f);
+			const ImVec2 a((W - w) * 0.5f, (H - h) * 0.5f - S(14)), b(a.x + w, a.y + h);
+			const float  cx = a.x + w * 0.5f;
+			int          hit = -1;
+			BeginArea("##hang", a, ImVec2(w, h));
+			{
+				auto* dl = ImGui::GetWindowDrawList();
+				dl->PushClipRectFullScreen();
+				MsgBox(dl, a, b);
+				TextC(dl, F.tiny, cx, a.y + S(26), kGrey, "HANG ON THE WALL", 0.32f, 0.8f);
+				TextC(dl, F.title, cx, a.y + S(46), kWhite, g_title, 0.01f, 0.9f);
+				DiamondRule(dl, cx, a.y + S(90), S(540));
+				// the big preview
+				const float  pw = S(430), ph = h - S(112) - S(170);
+				const ImVec2 p0(a.x + S(40), a.y + S(114)), p1(p0.x + pw, p0.y + ph);
+				dl->AddRectFilled(p0, p1, Alpha(kBlack, 0.35f));
+				dl->AddRectFilledMultiColor(p0, ImVec2(p1.x, p0.y + ph * 0.6f), IM_COL32(255, 230, 190, 14), IM_COL32(255, 230, 190, 14), IM_COL32(255, 230, 190, 0),
+					IM_COL32(255, 230, 190, 0));
+				const int index = sh.first + std::clamp(g_pick, 0, sh.count - 1);
+				if (const auto it = g_previews.find(index); it != g_previews.end()) {
+					FramedPicture(dl, it->second, p0 + ImVec2(S(26), S(26)), p1 - ImVec2(S(26), S(26)), true);
+				}
+				TextC(dl, F.sans, p0.x + pw * 0.5f, p1.y + S(14), kWhite, FitText(F.sans, Upper(Frames::kStyleNames[index]), 0.12f, pw), 0.12f, 0.8f);
+				TextC(dl, F.tiny, p0.x + pw * 0.5f, p1.y + S(42), kGrey, fmt::format("{} / {}", g_pick + 1, sh.count), 0.2f, 0.8f);
+				// the tiles
+				const float gx = p1.x + S(30), gw = b.x - S(40) - gx, gh = ph + S(64);
+				ImGui::SetCursorScreenPos(ImVec2(gx, p0.y));
+				ImGui::BeginChild("##grid", ImVec2(gw, gh), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+				{
+					auto*        gdl = ImGui::GetWindowDrawList();
+					const ImVec2 origin = ImGui::GetCursorScreenPos() + ImVec2(S(2), S(8));
+					const float  gap = S(14), inner = gw - S(16);
+					const int    cols = (std::max)(1, static_cast<int>((inner + gap) / (S(150) + gap)));
+					const float  tw = (inner - gap * (cols - 1)) / cols, th = tw * 0.80f, cellH = th + S(kLabelH) + gap;
+					for (int k = 0; k < sh.count; ++k) {
+						const ImVec2 p = origin + ImVec2((k % cols) * (tw + gap), (k / cols) * cellH);
+						if (FrameTile(gdl, sh.first + k, p, tw, th, k == g_pick, true)) {
+							g_pick = k;
 						}
-						clicked = ImGui::ImageButton("##pv", TexId(it->second.tex), ImVec2(cardW, ph));
-						if (current) {
-							ImGui::PopStyleColor();
-						}
-					} else {
-						clicked = ImGui::Button(current ? "(this one)" : "(no picture)", ImVec2(cardW, cardW * 0.7f));
 					}
-					ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + cardW);
-					ImGui::TextDisabled("%s", Frames::kStyleNames[i]);
-					ImGui::PopTextWrapPos();
-					ImGui::PopID();
-					ImGui::EndGroup();
-					if (clicked && !current) {
-						const int style = k;
-						Puzzles::ChangeFrame(slot, ref, style, [](RE::ObjectRefHandle a_new) {
-							std::lock_guard lk(g_mtx);
-							if (g_open && g_mode == Mode::Frame) {
-								g_ref = a_new;
-								if (auto r = a_new.get()) {
-									g_frameIndex = Puzzles::FrameIndexOf(r->GetBaseObject());
-								}
-							}
-						});
-						g_choosing = false;
+					const int rows = (sh.count + cols - 1) / cols;
+					ImGui::SetCursorScreenPos(origin + ImVec2(0, rows * cellH));
+					ImGui::Dummy(ImVec2(1, 1));
+					if (g_scrollTo) {
+						g_scrollTo = false;
+						const float y = (g_pick / cols) * cellH;
+						if (y < ImGui::GetScrollY() || y + cellH > ImGui::GetScrollY() + gh) {
+							ImGui::SetScrollY((std::max)(0.0f, y - gh * 0.35f));
+						}
 					}
 				}
 				ImGui::EndChild();
-				if (ImGui::Button("Back")) {
-					g_choosing = false;
-				}
+				hit = MenuButtons("##hb", { { "Hang it", "ENTER" }, { "Cancel", "ESC" } }, cx, b.y - S(68), S(50));
+				dl->PopClipRect();
 			}
 			ImGui::End();
+			if (b.y + S(60) < H) {
+				HintLine(bg, W, b.y + S(22), { { 0, "Choose a frame" }, { 2, "Scroll the frames" } });
+			}
+			if (hit == 0) {
+				Hang();
+			} else if (hit == 1) {
+				RequestClose();
+			}
+		}
+
+		// ---- a framed puzzle on a wall: the frame menu, docked low so the frame on the wall stays in sight. The world
+		// isn't blurred: choosing a frame from the strip changes it on the wall at once. Its size, how far off the wall,
+		// moving it, taking it down.
+		void ChangeTo(int a_style)
+		{
+			if (g_changing) {
+				return;
+			}
+			g_changing = true;
+			g_changeT = g_time;
+			Puzzles::ChangeFrame(g_slot, g_ref, a_style, [](RE::ObjectRefHandle a_new) {
+				std::lock_guard lk(g_mtx);
+				g_changing = false;
+				if (g_open && g_mode == Mode::Frame) {
+					g_ref = a_new;
+					if (auto r = a_new.get()) {
+						g_frameIndex = Puzzles::FrameIndexOf(r->GetBaseObject());
+					}
+				}
+			});
+		}
+
+		int WallShape() { return g_frameIndex >= 0 ? Frames::ShapeOf(g_frameIndex) : Frames::ClampShape(g_shape); }
+
+		void StepFrame(int a_d)
+		{
+			const auto& sh = Frames::kShapes[WallShape()];
+			const int   cur = g_frameIndex >= 0 ? Frames::StyleOf(g_frameIndex) : 0;
+			ChangeTo((cur + a_d + sh.count) % sh.count);
+			g_scrollTo = true;
+		}
+
+		void Resize(float a_d)
+		{
+			g_frameScale = std::clamp(std::round((g_frameScale + a_d) * 10.0f) / 10.0f, 0.3f, 3.0f);
+			Puzzles::ScaleFrame(g_ref, g_frameScale);
+		}
+
+		void DrawFrameMenu()
+		{
+			auto*       bg = ImGui::GetBackgroundDrawList();
+			const auto& io = ImGui::GetIO();
+			const float W = io.DisplaySize.x, H = io.DisplaySize.y, cx = W * 0.5f;
+			if (g_changing && g_time - g_changeT > 4.0f) {
+				g_changing = false;  // (it couldn't be changed: said so already)
+			}
+			// smoke along the bottom, the world clear above it
+			const ImU32 z = Alpha(kBlack, 0.0f);
+			bg->AddRectFilledMultiColor(ImVec2(0, H - S(430)), ImVec2(W, H), z, z, Alpha(kBlack, 0.9f), Alpha(kBlack, 0.9f));
+			MakePreviewTextures();
+			if (!g_ready && !g_error.empty()) {
+				Loading(W, H);
+				return;
+			}
+			const int   shape = WallShape();
+			const auto& sh = Frames::kShapes[shape];
+			const float top = H - S(352);
+			TextC(bg, F.title, cx, top, kWhite, g_title, 0.01f, 0.9f);
+			const std::string sub =
+				g_frameIndex >= 0 ? fmt::format("{} frame   \xC2\xB7   size {:.0f}%", Frames::kStyleNames[g_frameIndex], g_frameScale * 100.0f) : fmt::format("size {:.0f}%", g_frameScale * 100.0f);
+			TextC(bg, F.tiny, cx, top + S(40), kGrey, Upper(sub), 0.3f, 0.8f);
+			DiamondRule(bg, cx, top + S(64), S(540));
+			// the strip of frames, each with this puzzle in it; the wheel scrolls it
+			const float  gap = S(14), tw = S(150), th = tw * 0.80f, stripH = th + S(kLabelH) + S(18);
+			const float  contentW = sh.count * tw + (sh.count - 1) * gap;
+			const float  sw = (std::min)(W * 0.86f, contentW + S(8));
+			const ImVec2 sp(cx - sw * 0.5f, top + S(80));
+			BeginArea("##strip", sp, ImVec2(sw, stripH));
+			ImGui::BeginChild("##s", ImVec2(sw, stripH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_HorizontalScrollbar);
+			{
+				if (ImGui::IsWindowHovered() && io.MouseWheel != 0.0f) {
+					ImGui::SetScrollX(ImGui::GetScrollX() - io.MouseWheel * (tw + gap));
+				}
+				const int cur = g_frameIndex >= 0 ? Frames::StyleOf(g_frameIndex) : -1;
+				if (g_scrollTo && cur >= 0) {
+					g_scrollTo = false;
+					ImGui::SetScrollX((std::max)(0.0f, cur * (tw + gap) - (sw - tw) * 0.5f));
+				}
+				auto*        dl = ImGui::GetWindowDrawList();
+				const ImVec2 origin = ImGui::GetCursorScreenPos() + ImVec2(S(4), S(6));
+				for (int k = 0; k < sh.count; ++k) {
+					if (FrameTile(dl, sh.first + k, origin + ImVec2(k * (tw + gap), 0), tw, th, k == cur, !g_changing) && k != cur) {
+						ChangeTo(k);
+					}
+				}
+				ImGui::SetCursorScreenPos(origin + ImVec2(contentW, 0));
+				ImGui::Dummy(ImVec2(1, th + S(kLabelH)));
+			}
+			ImGui::EndChild();
+			ImGui::End();
+			if (g_changing) {
+				Spinner(bg, ImVec2(sp.x + sw + S(20), sp.y + th * 0.5f), S(7));
+			}
+			const int  slot = g_slot;
+			const auto ref = g_ref;
+			const int  hit = ButtonRow("##fb",
+				 { { "Smaller", "-" }, { "Larger", "+" }, { "Closer" }, { "Further" }, { "Move" }, { "Take down", nullptr, true }, { "Close", "ESC" } }, cx,
+				 sp.y + stripH + S(10), S(26));
+			switch (hit) {
+			case 0: Resize(-0.1f); break;
+			case 1: Resize(0.1f); break;
+			case 2: Puzzles::NudgeFrame(ref, -0.25f); break;
+			case 3: Puzzles::NudgeFrame(ref, 0.25f); break;
+			case 4:
+				{
+					const float scale = g_frameScale;
+					RequestClose([slot, ref, scale] { Place::BeginFrame(slot, ref, scale); });
+					break;
+				}
+			case 5: RequestClose([slot, ref] { Puzzles::TakeDown(slot, ref); }); break;
+			case 6: RequestClose(); break;
+			default: break;
+			}
+			HintLine(bg, W, H - S(42), { { 0, "Choose a frame: it changes on the wall" }, { 2, "Scroll the frames" } });
 		}
 	}
 
@@ -813,48 +1413,131 @@ namespace Table
 
 	void OpenFrame(int a_slot, RE::ObjectRefHandle a_frame) { Begin(Mode::Frame, a_slot, a_frame); }
 
+	void OpenHang(int a_slot) { Begin(Mode::Hang, a_slot, {}); }
+
 	bool IsOpen() { return g_open; }
 
 	void SetupUi(float a_screenH)
 	{
-		auto&       io = ImGui::GetIO();
-		const float scale = (std::max)(1.0f, a_screenH / 1080.0f) * Config::Get().uiScale;
+		auto& io = ImGui::GetIO();
+		g_ui = (std::max)(0.6f, a_screenH / 1080.0f) * Config::Get().uiScale;
 		std::error_code ec;
-		const auto  dir = std::filesystem::absolute(std::filesystem::path(L"Data\\SKSE\\Plugins\\Hearthpuzzle\\Fonts"), ec);
-		auto        font = [&](const wchar_t* a_file, float a_size) -> ImFont* {
-			const auto path = dir / a_file;
-			if (!std::filesystem::exists(path, ec)) {
-				return nullptr;
-			}
-			return io.Fonts->AddFontFromFileTTF(Art::ToUtf8(path).c_str(), a_size * scale);
+		const auto      dir = std::filesystem::absolute(std::filesystem::path(L"Data\\SKSE\\Plugins\\Hearthpuzzle\\Fonts"), ec);
+		auto            font = [&](const wchar_t* a_file, float a_size) -> ImFont* {
+            const auto path = dir / a_file;
+            if (!std::filesystem::exists(path, ec)) {
+                return nullptr;
+            }
+            ImFontConfig fc;
+            fc.OversampleH = 2;
+            fc.OversampleV = 1;
+            return io.Fonts->AddFontFromFileTTF(Art::ToUtf8(path).c_str(), a_size * g_ui, &fc);
 		};
-		g_fontUi = font(L"BarlowCondensed-Medium.ttf", 22.0f);
-		if (!g_fontUi) {
+		F.sans = font(L"BarlowCondensed-Medium.ttf", 19.0f);
+		if (!F.sans) {
 			ImFontConfig cfg;
-			cfg.SizePixels = 15.0f * scale;
-			g_fontUi = io.Fonts->AddFontDefault(&cfg);
+			cfg.SizePixels = 15.0f * g_ui;
+			F.sans = io.Fonts->AddFontDefault(&cfg);
 		}
-		g_fontBold = font(L"BarlowCondensed-SemiBold.ttf", 22.0f);
-		g_fontTitle = font(L"Fondamento-Regular.ttf", 32.0f);
-		io.FontDefault = g_fontUi;
+		F.tiny = font(L"BarlowCondensed-Medium.ttf", 15.0f);
+		F.key = font(L"BarlowCondensed-SemiBold.ttf", 13.0f);
+		F.menu = font(L"BarlowCondensed-Medium.ttf", 22.0f);
+		F.toast = font(L"BarlowCondensed-Medium.ttf", 44.0f);
+		F.title = font(L"IMFellEnglishSC-Regular.ttf", 30.0f);
+		for (ImFont** f : { &F.tiny, &F.key, &F.menu, &F.toast, &F.title }) {
+			if (!*f) {
+				*f = F.sans;
+			}
+		}
+		io.FontDefault = F.sans;
 
 		auto& st = ImGui::GetStyle();
 		st = ImGuiStyle();
-		st.WindowRounding = 8.0f;
-		st.FrameRounding = 5.0f;
-		st.WindowPadding = ImVec2(14, 10);
-		st.FramePadding = ImVec2(10, 5);
-		st.ItemSpacing = ImVec2(8, 7);
-		st.WindowBorderSize = 1.0f;
-		st.ScaleAllSizes(scale);
+		st.WindowBorderSize = 0.0f;
+		st.ChildBorderSize = 0.0f;
+		st.ScrollbarSize = 8.0f;
+		st.ScrollbarRounding = 4.0f;
+		st.ScaleAllSizes(g_ui);
 		auto* c = st.Colors;
-		c[ImGuiCol_WindowBg] = ImVec4(0.10f, 0.08f, 0.06f, 0.92f);
-		c[ImGuiCol_Border] = ImVec4(0.62f, 0.49f, 0.28f, 0.55f);
-		c[ImGuiCol_Text] = ImVec4(0.93f, 0.89f, 0.80f, 1.0f);
-		c[ImGuiCol_TextDisabled] = ImVec4(0.66f, 0.60f, 0.50f, 1.0f);
-		c[ImGuiCol_Button] = ImVec4(0.30f, 0.22f, 0.13f, 1.0f);
-		c[ImGuiCol_ButtonHovered] = ImVec4(0.45f, 0.33f, 0.18f, 1.0f);
-		c[ImGuiCol_ButtonActive] = ImVec4(0.58f, 0.43f, 0.22f, 1.0f);
+		c[ImGuiCol_WindowBg] = ImVec4(0, 0, 0, 0);
+		c[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0);
+		c[ImGuiCol_Text] = ImGui::ColorConvertU32ToFloat4(kWhite);
+		c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
+		c[ImGuiCol_ScrollbarGrab] = ImVec4(0.95f, 0.93f, 0.91f, 0.18f);
+		c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.95f, 0.93f, 0.91f, 0.32f);
+		c[ImGuiCol_ScrollbarGrabActive] = ImVec4(0.95f, 0.93f, 0.91f, 0.45f);
+	}
+
+	// Placing: smoke along the bottom, what's being placed, where it stands, and the keys, as the game's prompts
+	void DrawPlaceHint()
+	{
+		Place::Hint h;
+		if (!Place::GetHint(h) || !F.sans) {
+			return;
+		}
+		auto*       dl = ImGui::GetBackgroundDrawList();
+		const auto& io = ImGui::GetIO();
+		const float W = io.DisplaySize.x, H = io.DisplaySize.y, cx = W * 0.5f;
+		const ImU32 z = Alpha(kBlack, 0.0f);
+		dl->AddRectFilledMultiColor(ImVec2(0, H - S(230)), ImVec2(W, H), z, z, Alpha(kBlack, 0.75f), Alpha(kBlack, 0.75f));
+		const float top = H - S(176);
+		TextC(dl, F.tiny, cx, top, kGrey, h.frame ? "HANGING" : "SETTING DOWN", 0.32f, 0.8f);
+		TextC(dl, F.title, cx, top + S(18), kWhite, h.title, 0.01f, 0.9f);
+		DiamondRule(dl, cx, top + S(60), S(460));
+		if (h.frame) {
+			const auto line = fmt::format("{}   \xC2\xB7   {} / {}   \xC2\xB7   size {:.0f}%   \xC2\xB7   off the wall {:+.2f}", h.frameName, h.frameNo, h.frameCount,
+				h.scale * 100.0f, h.distance);
+			TextC(dl, F.tiny, cx, top + S(72), kWhite, Upper(line), 0.24f, 0.8f);
+		}
+		if (!h.why.empty()) {
+			TextC(dl, F.sans, cx, top + S(h.frame ? 96 : 76), IM_COL32(244, 185, 169, 255), h.why, 0.05f, 0.9f);
+		}
+		// the prompts: a mouse or keys, then what they do
+		struct Prompt
+		{
+			int                      mouse;  // -1 none, 0 left, 1 right, 2 wheel
+			std::vector<const char*> keys;
+			std::string              what;
+		};
+		std::vector<Prompt> ps;
+		const int           r = Config::Get().resizeWith;
+		if (h.frame) {
+			ps.push_back({ 0, {}, "Hang it" });
+			ps.push_back({ r == 1 ? -1 : 2, r == 2 ? std::vector<const char*>{} : std::vector<const char*>{ "LEFT", "RIGHT" }, "Size" });
+			ps.push_back({ r == 1 ? -1 : 2, r == 2 ? std::vector<const char*>{ "SHIFT" } : std::vector<const char*>{ "SHIFT", "LEFT", "RIGHT" }, "Frame" });
+			ps.push_back({ -1, { "UP", "DOWN" }, "Off the wall" });
+		} else {
+			ps.push_back({ 0, {}, "Put it here" });
+			ps.push_back({ 2, { "LEFT", "RIGHT" }, "Turn" });
+		}
+		ps.push_back({ 1, { "ESC" }, "Cancel" });
+		const float iw = S(15), g = S(6), sep = S(34);
+		auto        width = [&](const Prompt& p) {
+            float w = p.mouse >= 0 ? iw + g : 0.0f;
+            for (const char* k : p.keys) {
+                w += KeyCapW(k) + g;
+            }
+            return w + S(3) + MeasureC(F.sans, p.what, 0.05f);
+		};
+		float total = 0.0f;
+		for (const auto& p : ps) {
+			total += width(p);
+		}
+		total += sep * static_cast<float>(ps.size() - 1);
+		float       x = cx - total * 0.5f;
+		const float y = H - S(46), mid = y + S(11);
+		for (const auto& p : ps) {
+			if (p.mouse >= 0) {
+				MouseIcon(dl, ImVec2(x, y), p.mouse, kGrey);
+				x += iw + g;
+			}
+			for (const char* k : p.keys) {
+				KeyCap(dl, ImVec2(x, mid), k, kGrey);
+				x += KeyCapW(k) + g;
+			}
+			x += S(3);
+			x += Text(dl, F.sans, ImVec2(x, mid - F.sans->FontSize * 0.5f), kGrey, p.what, 0.05f, 0.9f) - 0.05f * F.sans->FontSize + sep;
+		}
 	}
 
 	void Housekeeping()
@@ -888,20 +1571,40 @@ namespace Table
 			if (k == kEsc || k == kTab) {
 				RequestClose();
 			} else if (g_mode == Mode::Puzzle && g_ready) {
-				if (k == kSpace) {
-					g_ghost = !g_ghost;
-				} else if (k == kE && !g_complete) {
-					g_puzzle.GatherEdges();
-					g_started = true;
+				if (g_complete) {
+					if (k == kEnter) {
+						FrameIt();
+					}
+				} else if (k == kSpace) {
+					ToggleGhost();
+				} else if (k == kE) {
+					GatherEdges();
 				} else if (k == kF) {
 					FitView();
+				} else if (k == kL) {
+					g_lid = !g_lid;
+				}
+			} else if (g_mode == Mode::Hang && g_ready) {
+				if (k == kEnter) {
+					Hang();
+				} else if (k == kLeft || k == kRight) {
+					StepPick(k == kLeft ? -1 : 1);
+				}
+			} else if (g_mode == Mode::Frame && g_ready) {
+				if (k == kLeft || k == kRight) {
+					StepFrame(k == kLeft ? -1 : 1);
+				} else if (k == kMinus || k == kNumMinus) {
+					Resize(-0.1f);
+				} else if (k == kEquals || k == kNumPlus) {
+					Resize(0.1f);
 				}
 			}
 		}
-		if (g_mode == Mode::Puzzle) {
-			DrawPuzzle();
-		} else if (g_mode == Mode::Frame) {
-			DrawFrameMenu();
+		switch (g_mode) {
+		case Mode::Puzzle: DrawPuzzle(); break;
+		case Mode::Hang: DrawHang(); break;
+		case Mode::Frame: DrawFrameMenu(); break;
+		default: break;
 		}
 	}
 }

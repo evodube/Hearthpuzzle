@@ -38,13 +38,33 @@ namespace Pictures
 		while (!t.empty() && t.back() == ' ') {
 			t.pop_back();
 		}
-		if (t.empty()) {
-			t = "Untitled";
+		return CleanTitle(std::move(t));
+	}
+
+	std::string CleanTitle(std::string a_t)
+	{
+		// a hash or a camera's number isn't a name: mostly hex digits / digits and no real word in it
+		int letters = 0, hex = 0, digits = 0, other = 0;
+		for (const unsigned char c : a_t) {
+			if (std::isdigit(c)) {
+				++digits;
+			} else if (std::isxdigit(c)) {
+				++hex;
+			} else if (std::isalpha(c)) {
+				++letters;
+			} else {
+				++other;
+			}
 		}
-		if (t.size() > 48) {
-			t.resize(48);
+		const bool hash = a_t.size() >= 12 && letters == 0 && digits > 0 && other <= 2;
+		const bool camera = digits >= 8 && letters <= 4 && letters + hex <= 6;  // IMG_20261125_101503, DSC01234 5678
+		if (hash || camera || a_t.empty()) {
+			return "Untitled";
 		}
-		return t;
+		if (a_t.size() > 48) {
+			a_t.resize(48);
+		}
+		return a_t;
 	}
 
 	std::vector<Entry> List()

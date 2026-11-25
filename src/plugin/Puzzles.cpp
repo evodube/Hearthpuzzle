@@ -567,6 +567,89 @@ namespace Puzzles
 			}
 		}
 
+		// ------------------------------------------------------------------ "reading" a puzzle
+		// Using a puzzle in the inventory: the inventory closes and it's set down (or hung, once it's framed). The book
+		// itself never opens: the game's book menu is swapped for an empty one for our items (see HookBookMenu).
+		std::atomic<bool> g_bookSkipped{ false };  // our empty book menu stood in this time (its open event is ours)
+
+		void ReadPuzzle(int a_slot, bool a_inWorld)
+		{
+			if (auto* q = RE::UIMessageQueue::GetSingleton()) {
+				q->AddMessage(RE::BookMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+				if (!a_inWorld) {
+					q->AddMessage(RE::InventoryMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+					q->AddMessage(RE::FavoritesMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+					q->AddMessage(RE::ContainerMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+					q->AddMessage(RE::TweenMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+				}
+			}
+			if (a_inWorld) {
+				Art::Notify("Pick it up first, then use it from your inventory");
+				return;
+			}
+			SKSE::GetTaskInterface()->AddTask([a_slot] {
+				if (Place::IsPlacing()) {
+					Place::Cancel(false);
+				}
+				View v;
+				if (!Get(a_slot, v)) {
+					Art::Notify("This box is empty");
+					return;
+				}
+				if (v.finished) {
+					Table::OpenHang(a_slot);  // the frames, with the puzzle in them; then placing it
+				} else {
+					Place::BeginBox(a_slot);
+				}
+			});
+		}
+
+		// An empty menu in the book menu's place: nothing drawn, closed straight away
+		class NoBookMenu final : public RE::IMenu
+		{
+		public:
+			RE::UI_MESSAGE_RESULTS ProcessMessage(RE::UIMessage& a_message) override
+			{
+				if (a_message.type.get() == RE::UI_MESSAGE_TYPE::kShow) {
+					if (auto* q = RE::UIMessageQueue::GetSingleton()) {
+						q->AddMessage(RE::BookMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+					}
+				}
+				return RE::IMenu::ProcessMessage(a_message);
+			}
+		};
+
+		RE::UI::Create_t* g_bookCreate = nullptr;
+
+		RE::IMenu* CreateBookMenu()
+		{
+			const int slot = SlotOf(RE::BookMenu::GetTargetForm());
+			if (slot < 0) {
+				return g_bookCreate();
+			}
+			g_bookSkipped = true;
+			ReadPuzzle(slot, RE::BookMenu::GetTargetReference() != nullptr);
+			return new NoBookMenu();
+		}
+
+		void HookBookMenu()
+		{
+			auto* ui = RE::UI::GetSingleton();
+			if (!ui) {
+				return;
+			}
+			const auto it = ui->menuMap.find(RE::BSFixedString(RE::BookMenu::MENU_NAME));
+			if (it == ui->menuMap.end() || !it->second.create) {
+				spdlog::warn("The book menu isn't registered yet: using a puzzle shows the book for a moment");
+				return;
+			}
+			if (it->second.create != &CreateBookMenu) {
+				g_bookCreate = it->second.create;
+				it->second.create = &CreateBookMenu;
+				spdlog::info("Book menu: puzzles skip it");
+			}
+		}
+
 		// ------------------------------------------------------------------ events
 		class EventSink final :
 			public RE::BSTEventSink<RE::MenuOpenCloseEvent>,
@@ -592,40 +675,12 @@ namespace Puzzles
 							Restock(actor);
 						}
 					});
-				} else if (name == RE::BookMenu::MENU_NAME) {
-					// "reading" a puzzle: the book closes (and the inventory behind it) and it's set down, or hung
+				} else if (name == RE::BookMenu::MENU_NAME && !g_bookSkipped.exchange(false)) {
+					// (only when the book menu couldn't be kept from opening: see ReadPuzzle)
 					const int slot = SlotOf(RE::BookMenu::GetTargetForm());
-					if (slot < 0) {
-						return RE::BSEventNotifyControl::kContinue;
+					if (slot >= 0) {
+						ReadPuzzle(slot, RE::BookMenu::GetTargetReference() != nullptr);
 					}
-					const bool inWorld = RE::BookMenu::GetTargetReference() != nullptr;
-					if (auto* q = RE::UIMessageQueue::GetSingleton()) {
-						q->AddMessage(RE::BookMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
-						if (!inWorld) {
-							q->AddMessage(RE::InventoryMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
-							q->AddMessage(RE::FavoritesMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
-							q->AddMessage(RE::TweenMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
-						}
-					}
-					if (inWorld) {
-						Art::Notify("Pick it up first, then use it from your inventory");
-						return RE::BSEventNotifyControl::kContinue;
-					}
-					SKSE::GetTaskInterface()->AddTask([slot] {
-						if (Place::IsPlacing()) {
-							Place::Cancel(false);
-						}
-						View v;
-						if (!Get(slot, v)) {
-							Art::Notify("This box is empty");
-							return;
-						}
-						if (v.finished) {
-							Place::BeginFrame(slot);
-						} else {
-							Place::BeginBox(slot);
-						}
-					});
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
@@ -815,6 +870,7 @@ namespace Puzzles
 			events->AddEventSink<RE::TESContainerChangedEvent>(&g_sink);
 			events->AddEventSink<RE::TESDeathEvent>(&g_sink);
 		}
+		HookBookMenu();
 		std::error_code ec;
 		fs::create_directories(Pictures::ScreenshotFolder(), ec);
 		fs::create_directories(Art::DataPath("textures\\Hearthpuzzle\\Made"), ec);
@@ -866,6 +922,18 @@ namespace Puzzles
 	}
 
 	void Tick() { Art::Tick(); }
+
+	void SetStyle(int a_slot, int a_style)
+	{
+		if (a_slot < 0 || a_slot >= EspIds::kSlots) {
+			return;
+		}
+		std::lock_guard lk(g_mtx);
+		auto&           s = g_slots[a_slot];
+		if (s.used) {
+			s.style = Frames::ClampStyle(s.shape, a_style);
+		}
+	}
 
 	bool Get(int a_slot, View& a_out)
 	{
@@ -1224,6 +1292,7 @@ namespace Puzzles
 						break;
 					}
 					s.used = used != 0;
+					s.title = Pictures::CleanTitle(s.title);  // (a name from before titles were cleaned)
 					s.size = std::clamp(size, 0, 3);
 					s.cols = cols;
 					s.rows = rows;

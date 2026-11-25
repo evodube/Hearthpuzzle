@@ -18,6 +18,8 @@ namespace Pictures
 	std::vector<Entry> List();  // every picture there now (any thread)
 
 	std::string TitleOf(const std::filesystem::path& a_file);
+	// A name that's no name (a download's hash, "IMG_20261125_101503"): "Untitled"
+	std::string CleanTitle(std::string a_title);
 	std::filesystem::path PathOf(const std::string& a_file);  // the full path of an Entry's file
 
 	// The frame shape (Frames::kShapes) closest to a picture of a_w x a_h

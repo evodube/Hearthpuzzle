@@ -11,11 +11,13 @@ namespace Table
 {
 	void Register();  // kDataLoaded: the menu
 	void Open(int a_slot, RE::ObjectRefHandle a_box);        // main thread
-	void OpenFrame(int a_slot, RE::ObjectRefHandle a_frame);  // main thread
+	void OpenFrame(int a_slot, RE::ObjectRefHandle a_frame);  // main thread: the menu of a hung frame
+	void OpenHang(int a_slot);                                 // main thread: choose its frame, then hang it
 	bool IsOpen();
 
 	// Render thread (from the overlay)
 	void SetupUi(float a_screenH);
 	void DrawUi();
 	void Housekeeping();  // each Present, open or not (frees what the last table drew with)
+	void DrawPlaceHint();  // while placing a box or a frame: what it is, and the keys (in the table's look)
 }

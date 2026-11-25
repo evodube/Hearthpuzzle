@@ -11,6 +11,7 @@ namespace Config
 		int   screenshotKey = 0x57;  // F11: a screenshot for a puzzle (DirectInput scan code; 0 = none)
 		float mouseSpeed = 1.0f;
 		float uiScale = 1.0f;
+		float soundVolume = 0.6f;  // the table's sounds, 0 = none
 		int   pictureSize = 2048;    // the picture's long side while you play (pixels)
 
 		// [Puzzles] how many pieces each size has (about: the grid fits the picture)

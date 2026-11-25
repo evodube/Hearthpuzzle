@@ -99,6 +99,11 @@ def main():
             if new.lower().startswith("textures\\hearthpuzzle\\frames\\"):
                 used.add(new.split("\\")[-1])
         shutil.copyfile(os.path.join(src, "SKSE", "Plugins", "Hearthframe", "FramePreviews", st + ".png"), os.path.join(previews, st + ".png"))
+    # where the picture goes in each preview (image size, then the cut-out), Hearthframe's: the frame menu draws the
+    # puzzle inside the frame with it
+    holes = os.path.join(src, "SKSE", "Plugins", "Hearthframe", "FramePreviews", "holes.txt")
+    if os.path.exists(holes):
+        shutil.copyfile(holes, os.path.join(previews, "holes.txt"))
     for name in sorted(used):
         shutil.copyfile(os.path.join(src, "Textures", "ax", "paintings", name), os.path.join(textures, name))
     print(f"{len(hf.FRAMES)} frames, {len(used)} textures, {len(hf.FRAMES)} previews copied")

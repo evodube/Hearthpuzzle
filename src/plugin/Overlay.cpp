@@ -610,33 +610,7 @@ namespace Overlay
 		}
 
 		// While something is being set down: what it is and the keys, at the bottom of the screen (no input)
-		void DrawHint()
-		{
-			Place::Hint h;
-			if (!Place::GetHint(h)) {
-				return;
-			}
-			const auto& io = ImGui::GetIO();
-			ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.86f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-			ImGui::SetNextWindowBgAlpha(0.72f);
-			ImGui::Begin("##hint", nullptr,
-				ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
-					ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
-			ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.52f, 1.0f), "%s: %s", h.frame ? "Hanging" : "Setting down", h.title.c_str());
-			if (h.frame) {
-				ImGui::Text("Frame: %s (%d of %d)    Size: %.0f%%    Distance from the wall: %+.2f", h.frameName.c_str(), h.frameNo, h.frameCount,
-					h.scale * 100.0f, h.distance);
-				const int r = Config::Get().resizeWith;
-				ImGui::TextDisabled("Left-click: hang it    %s: size    Shift + %s: frame    Up, Down: distance (Shift: big steps)    Right-click, Esc: cancel",
-					r == 1 ? "Left, Right" : r == 2 ? "Wheel" : "Wheel / Left, Right", r == 1 ? "Left, Right" : r == 2 ? "wheel" : "wheel / Left, Right");
-			} else {
-				ImGui::TextUnformatted("Left-click: put it here    Wheel / Left, Right: turn (Shift: finely)    Right-click, Esc: cancel");
-			}
-			if (!h.why.empty()) {
-				ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s", h.why.c_str());
-			}
-			ImGui::End();
-		}
+		void DrawHint() { Table::DrawPlaceHint(); }
 	}
 
 	void* CreatePictureTexture(int a_w, int a_h, const void* a_rgba)
@@ -681,8 +655,42 @@ namespace Overlay
 			std::error_code ec;
 			return fs::absolute(fs::path(L"Data\\SKSE\\Plugins\\Hearthpuzzle\\Sounds"), ec);
 		}();
-		const auto path = s_dir / (std::string(a_name) + ".wav");
-		::PlaySoundW(path.c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+		// read once and scaled to fSoundVolume, played from memory (PlaySound has no volume of its own)
+		static std::mutex                                      s_mtx;
+		static std::map<std::string, std::vector<std::uint8_t>> s_wavs;
+		const float                                            vol = Config::Get().soundVolume;
+		if (vol <= 0.0f) {
+			return;
+		}
+		std::lock_guard lk(s_mtx);
+		auto            it = s_wavs.find(a_name);
+		if (it == s_wavs.end()) {
+			std::vector<std::uint8_t> wav;
+			if (std::ifstream f(s_dir / (std::string(a_name) + ".wav"), std::ios::binary); f) {
+				wav.assign(std::istreambuf_iterator<char>(f), {});
+			}
+			// a plain 16-bit PCM file (ours): find "data" and scale the samples
+			for (std::size_t i = 12; i + 8 <= wav.size();) {
+				std::uint32_t len = 0;
+				std::memcpy(&len, &wav[i + 4], 4);
+				if (std::memcmp(&wav[i], "data", 4) == 0) {
+					const std::size_t end = (std::min)(wav.size(), i + 8 + len);
+					for (std::size_t k = i + 8; k + 1 < end; k += 2) {
+						std::int16_t v = 0;
+						std::memcpy(&v, &wav[k], 2);
+						v = static_cast<std::int16_t>(std::clamp(static_cast<int>(v * vol), -32768, 32767));
+						std::memcpy(&wav[k], &v, 2);
+					}
+					break;
+				}
+				i += 8 + len + (len & 1);
+			}
+			it = s_wavs.emplace(a_name, std::move(wav)).first;
+		}
+		if (!it->second.empty()) {
+			// (the buffer lives on in the map, as SND_MEMORY | SND_ASYNC needs)
+			::PlaySoundW(reinterpret_cast<LPCWSTR>(it->second.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+		}
 	}
 
 	void SetOpen(bool a_open)
