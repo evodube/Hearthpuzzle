@@ -499,6 +499,10 @@ namespace Puzzles
 			if (!cfg.shops || cfg.perShop <= 0 || !SellsPuzzles(faction)) {
 				return;
 			}
+			if (Pictures::List().empty()) {
+				NewPuzzle(0);  // (says once in the log that there are no pictures)
+				return;
+			}
 			auto*            chest = faction->vendorData.merchantContainer;
 			const RE::FormID chestId = chest->GetFormID();
 			const float      today = Today();
@@ -742,6 +746,42 @@ namespace Puzzles
 		for (int i = 0; i < EspIds::kSlots; ++i) {
 			g_books[i] = dh->LookupForm<RE::TESObjectBOOK>(EspIds::kSlotFirst + i, EspIds::kPlugin);
 			books += g_books[i] ? 1 : 0;
+		}
+		// on 1.5.97 a light plugin may be loaded by Backported ESL Support, whose numbering the lookup above doesn't
+		// follow: our forms found by the file they came from instead (as Hearthshop does)
+		if (!g_box || books < EspIds::kSlots) {
+			auto ours = [](RE::TESForm* a_f) {
+				auto* file = a_f ? a_f->GetFile(0) : nullptr;
+				return file && _stricmp(std::string(file->GetFilename()).c_str(), EspIds::kPlugin) == 0;
+			};
+			for (auto* f : dh->GetFormArray<RE::TESObjectACTI>()) {
+				if (!ours(f)) {
+					continue;
+				}
+				const auto local = f->GetFormID() & 0xFFF;
+				if (local == (EspIds::kBox & 0xFFF)) {
+					g_box = f;
+				}
+				for (int i = 0; i < 2; ++i) {
+					if (local == (EspIds::kFrame[i] & 0xFFF)) {
+						g_frame[i] = f;
+					}
+				}
+			}
+			books = 0;
+			for (auto* f : dh->GetFormArray<RE::TESObjectBOOK>()) {
+				if (!ours(f)) {
+					continue;
+				}
+				const int i = static_cast<int>(f->GetFormID() & 0xFFF) - static_cast<int>(EspIds::kSlotFirst & 0xFFF);
+				if (i >= 0 && i < EspIds::kSlots) {
+					g_books[i] = f;
+				}
+			}
+			for (auto* b : g_books) {
+				books += b ? 1 : 0;
+			}
+			spdlog::info("Forms found by their file (the plugin's numbering didn't match): box {}, {} puzzle items", g_box != nullptr, books);
 		}
 		g_clutter = RE::TESForm::LookupByID<RE::BGSKeyword>(kVendorItemClutter);
 		for (auto* kw : dh->GetFormArray<RE::BGSKeyword>()) {
