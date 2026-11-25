@@ -36,6 +36,7 @@ namespace Place
 			float               offset = kDefaultOffset;
 			float               turn = 0.0f;
 			int                 shape = 0, style = 0;  // a frame: Hearthframe's frame (Frames.h)
+			bool                bare = false;          // ...or none: the puzzle on its own board
 			std::string         title, dds;
 		};
 
@@ -145,7 +146,10 @@ namespace Place
 
 		RE::TESBoundObject* BaseFor(const Placement& a_pl)
 		{
-			return a_pl.mode == Mode::Box ? Puzzles::BoxForm() : Puzzles::FrameForm(Frames::Index(a_pl.shape, a_pl.style));
+			if (a_pl.mode == Mode::Box) {
+				return Puzzles::BoxForm();
+			}
+			return a_pl.bare ? Puzzles::BareForm(a_pl.shape) : Puzzles::FrameForm(Frames::Index(a_pl.shape, a_pl.style));
 		}
 
 		void SetRefScale(RE::TESObjectREFR* a_ref, float a_scale)
@@ -341,9 +345,13 @@ namespace Place
 			a_pl.title = v.title;
 			a_pl.shape = v.shape;
 			a_pl.style = Frames::ClampStyle(v.shape, v.style >= 0 ? v.style : Config::Get().defaultFrame);
+			a_pl.bare = v.bare;
 			if (auto old = a_pl.moving.get()) {
 				if (const int fi = Puzzles::FrameIndexOf(old->GetBaseObject()); fi >= 0) {
 					a_pl.style = Frames::StyleOf(fi);
+					a_pl.bare = false;
+				} else if (Puzzles::BareShapeOf(old->GetBaseObject()) >= 0) {
+					a_pl.bare = true;
 				}
 			}
 			a_pl.dds = a_pl.mode == Mode::Box ? v.lidDds : v.frameDds;
@@ -398,9 +406,9 @@ namespace Place
 		a_out.why = g_why;
 		if (a_out.frame) {
 			const int sh = g_placement->shape;
-			a_out.frameName = Frames::kStyleNames[Frames::Index(sh, g_placement->style)];
-			a_out.frameNo = g_placement->style + 1;
-			a_out.frameCount = Frames::StyleCount(sh);
+			a_out.frameName = g_placement->bare ? "No frame" : Frames::kStyleNames[Frames::Index(sh, g_placement->style)];
+			a_out.frameNo = g_placement->bare ? Frames::StyleCount(sh) + 1 : g_placement->style + 1;
+			a_out.frameCount = Frames::StyleCount(sh) + 1;
 			a_out.scale = g_placement->scale;
 			a_out.distance = g_placement->offset - kDefaultOffset;
 		}
@@ -439,8 +447,14 @@ namespace Place
 		if (!g_placement || g_placement->mode != Mode::Frame) {
 			return;
 		}
-		const int n = Frames::StyleCount(g_placement->shape);
-		g_placement->style = ((g_placement->style + a_dir) % n + n) % n;
+		// the frames, then none (the puzzle on its own board), round again
+		const int n = Frames::StyleCount(g_placement->shape) + 1;
+		const int at = g_placement->bare ? n - 1 : g_placement->style;
+		const int to = ((at + a_dir) % n + n) % n;
+		g_placement->bare = to == n - 1;
+		if (!g_placement->bare) {
+			g_placement->style = to;
+		}
 	}
 
 	void Nudge(int a_steps)

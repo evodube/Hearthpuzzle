@@ -32,6 +32,9 @@ BOX_W, BOX_D, BOX_H = 24.0, 18.0, 6.0          # the box: wide, deep, high
 LID_INSET = 0.7                                  # the picture on the lid, in from its edges
 PIC_L = (64.0, 48.0)                             # the framed picture, lying (w, h); standing is (48, 64)
 BORDER, FRAME_DEPTH, PIC_BACK = 3.6, 2.4, 1.2    # the frame's width, depth, and how far back the picture sits
+BARE_DEPTH = 0.8                                 # a finished puzzle hung with no frame: its board's thickness
+# the frames' pictures (Frames.h canvasW x canvasH): a bare puzzle is the same size as its picture in a frame
+BARE_SHAPES = [("Landscape", 52.0, 32.0), ("Square", 32.3, 32.0), ("Portrait", 32.3, 45.9)]
 
 
 # ------------------------------------------------------------------ textures
@@ -257,6 +260,21 @@ def frame_meshes(portrait):
     return [frame, back, pic]
 
 
+def bare_meshes(w, h):
+    """A finished puzzle with no frame: the picture ("SGPicture", as the frames' own, so the DLL puts the puzzle on it)
+    on a thin board of card, front toward +Y, its back at y = 0, centred on x and z."""
+    hw, hh, t = w / 2, h / 2, BARE_DEPTH
+    edge = nw.Mesh("HPBareEdge", TEX + "card.dds", FLAT_N)
+    edge.spec_strength, edge.glossiness = 0.2, 15.0
+    cuboid(edge, -hw, hw, 0.0, t, -hh, hh, uscale=12.0, skip=("+y",))
+    pic = nw.Mesh("SGPicture", TEX + "picture_blank.dds", FLAT_N)
+    pic.spec_strength, pic.glossiness = 0.3, 25.0
+    y = t + 0.02
+    # seen from the front (+Y) its right is -X, as the frames' pictures
+    pic.quad((hw, y, -hh), (-hw, y, -hh), (-hw, y, hh), (hw, y, hh))
+    return [edge, pic]
+
+
 def bbox(meshes):
     P = [v[0] for m in meshes for v in m.verts]
     return [min(p[i] for p in P) for i in range(3)], [max(p[i] for p in P) for i in range(3)]
@@ -288,6 +306,9 @@ def main():
     write("BoxItem", box, collision(box, dynamic=True, mass=0.6))
     land = frame_meshes(False)
     write("FrameItem", land, collision(land, dynamic=True, mass=1.5))
+    for shape, w, h in BARE_SHAPES:
+        bare = bare_meshes(w, h)
+        write(os.path.join("Frames", shape + "_Bare"), bare, collision(bare, dynamic=False))
     json.dump({"bounds": BOUNDS, "picture": {"w": PIC_L[0], "h": PIC_L[1], "back": PIC_BACK}},
               open(os.path.join(ROOT, "tools", "bounds.json"), "w"), indent=1)
 

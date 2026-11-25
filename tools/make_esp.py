@@ -30,6 +30,7 @@ ITM_BOOK_UP = 0x000C7A54     # SNDR pick-up sound
 ID_BOX = 0x800
 ID_FRAME_FIRST = 0xA00
 ID_SLOT_FIRST, SLOTS = 0x900, 64
+ID_BARE_FIRST = 0xA40  # ACTI: a finished puzzle hung with no frame, one per shape
 
 
 def sub(tag, data): return tag.encode() + struct.pack("<H", len(data)) + data
@@ -70,6 +71,14 @@ def main():
                        sub("FULL", zstr("Framed Puzzle")) + sub("MODL", zstr(f"Hearthpuzzle\\Frames\\{st}.nif")) + sub("RNAM", zstr("Examine")))
         count += 1
 
+    # the finished puzzle hung with no frame at all, one per shape (tools/make_assets.py: <Shape>_Bare.nif)
+    for k, (shape, _, _) in enumerate(hf.SHAPES):
+        st = os.path.join("Frames", shape + "_Bare")
+        acti += record("ACTI", OWN | (ID_BARE_FIRST + k),
+                       sub("EDID", zstr("HP_Bare_" + shape)) + obnd(st) + sub("FULL", zstr("Puzzle")) +
+                       sub("MODL", zstr(f"Hearthpuzzle\\Frames\\{shape}_Bare.nif")) + sub("RNAM", zstr("Examine")))
+        count += 1
+
     books = b""
     for i in range(SLOTS):
         books += record("BOOK", OWN | (ID_SLOT_FIRST + i),
@@ -82,7 +91,7 @@ def main():
         count += 1
 
     groups = [("ACTI", acti), ("BOOK", books)]
-    next_id = ID_FRAME_FIRST + len(hf.FRAMES)
+    next_id = ID_BARE_FIRST + len(hf.SHAPES)
     tes4 = (sub("HEDR", struct.pack("<fiI", 1.70, count + len(groups), next_id)) + sub("CNAM", zstr("evodube")) +
             sub("SNAM", zstr("Hearthpuzzle - jigsaw puzzles from your own pictures (needs Hearthpuzzle.dll)")) +
             sub("MAST", zstr("Skyrim.esm")) + sub("DATA", b"\0" * 8))
@@ -97,6 +106,7 @@ def main():
          f"\tinline constexpr RE::FormID  kBox = 0x{ID_BOX:X};          // ACTI: a box set down",
          f"\tinline constexpr RE::FormID  kFrameFirst = 0x{ID_FRAME_FIRST:X};  // ACTI: framed, one per frame (Frames.h)",
          f"\tinline constexpr RE::FormID  kSlotFirst = 0x{ID_SLOT_FIRST:X};  // BOOK, one per puzzle",
+         f"\tinline constexpr RE::FormID  kBareFirst = 0x{ID_BARE_FIRST:X};  // ACTI: hung with no frame, one per shape",
          f"\tinline constexpr int         kSlots = {SLOTS};",
          "}", ""]
     open(os.path.join(ROOT, "src", "plugin", "EspIds.h"), "w").write("\n".join(L))

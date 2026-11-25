@@ -9,5 +9,6 @@ namespace EspIds
 	inline constexpr RE::FormID  kBox = 0x800;          // ACTI: a box set down
 	inline constexpr RE::FormID  kFrameFirst = 0xA00;  // ACTI: framed, one per frame (Frames.h)
 	inline constexpr RE::FormID  kSlotFirst = 0x900;  // BOOK, one per puzzle
+	inline constexpr RE::FormID  kBareFirst = 0xA40;  // ACTI: hung with no frame, one per shape
 	inline constexpr int         kSlots = 64;
 }

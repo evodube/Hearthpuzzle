@@ -35,6 +35,8 @@ namespace Puzzles
 			int                       size = 1;
 			int                       cols = 0, rows = 0;
 			int                       shape = 0, style = -1;
+			int                       defaultStyle = -1;  // the frame it was finished in (its "default frame")
+			bool                      bare = false;       // hung with no frame (its own, unframed)
 			bool                      known = false, finished = false;
 			bool                      owned = false;  // the player has had it (it isn't just a merchant's stock)
 			std::uint32_t             seed = 0;
@@ -60,6 +62,7 @@ namespace Puzzles
 		std::array<RE::TESObjectBOOK*, EspIds::kSlots> g_books{};
 		RE::TESBoundObject*                            g_box = nullptr;
 		std::array<RE::TESBoundObject*, Frames::kFrameCount> g_frames{};
+		std::array<RE::TESBoundObject*, Frames::kShapeCount> g_bare{};  // a finished puzzle with no frame, per shape
 		RE::BGSKeyword*                                g_clutter = nullptr;
 		RE::BGSKeyword*                                g_npc = nullptr;
 		std::mt19937                                   g_rng{ std::random_device{}() };
@@ -803,7 +806,7 @@ namespace Puzzles
 				}
 				auto  target = a_event->objectActivated;
 				auto* base = target->GetBaseObject();
-				if (!base || (base != g_box && FrameIndexOf(base) < 0)) {
+				if (!base || (base != g_box && FrameIndexOf(base) < 0 && BareShapeOf(base) < 0)) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				int slot = -1;
@@ -917,6 +920,9 @@ namespace Puzzles
 			g_frames[i] = dh->LookupForm<RE::TESObjectACTI>(EspIds::kFrameFirst + i, EspIds::kPlugin);
 			frames += g_frames[i] ? 1 : 0;
 		}
+		for (int k = 0; k < Frames::kShapeCount; ++k) {
+			g_bare[k] = dh->LookupForm<RE::TESObjectACTI>(EspIds::kBareFirst + k, EspIds::kPlugin);
+		}
 		int books = 0;
 		for (int i = 0; i < EspIds::kSlots; ++i) {
 			g_books[i] = dh->LookupForm<RE::TESObjectBOOK>(EspIds::kSlotFirst + i, EspIds::kPlugin);
@@ -940,6 +946,10 @@ namespace Puzzles
 				const int fi = static_cast<int>(local) - static_cast<int>(EspIds::kFrameFirst & 0xFFF);
 				if (fi >= 0 && fi < Frames::kFrameCount) {
 					g_frames[fi] = f;
+				}
+				const int bi = static_cast<int>(local) - static_cast<int>(EspIds::kBareFirst & 0xFFF);
+				if (bi >= 0 && bi < Frames::kShapeCount) {
+					g_bare[bi] = f;
 				}
 			}
 			books = 0;
@@ -1043,6 +1053,18 @@ namespace Puzzles
 		auto&           s = g_slots[a_slot];
 		if (s.used) {
 			s.style = Frames::ClampStyle(s.shape, a_style);
+			s.bare = false;
+		}
+	}
+
+	void SetBare(int a_slot)
+	{
+		if (a_slot < 0 || a_slot >= EspIds::kSlots) {
+			return;
+		}
+		std::lock_guard lk(g_mtx);
+		if (g_slots[a_slot].used) {
+			g_slots[a_slot].bare = true;
 		}
 	}
 
@@ -1070,6 +1092,8 @@ namespace Puzzles
 		a_out.seed = s.seed;
 		a_out.state = s.state;
 		a_out.finished = s.finished;
+		a_out.bare = s.bare;
+		a_out.defaultStyle = s.defaultStyle;
 		a_out.lidDds = LidDds(s.id);
 		a_out.frameDds = FrameDds(s.id);
 		return true;
@@ -1090,6 +1114,18 @@ namespace Puzzles
 
 	RE::TESBoundObject* BoxForm() { return g_box; }
 	RE::TESBoundObject* FrameForm(int a_index) { return a_index >= 0 && a_index < Frames::kFrameCount ? g_frames[a_index] : nullptr; }
+
+	RE::TESBoundObject* BareForm(int a_shape) { return a_shape >= 0 && a_shape < Frames::kShapeCount ? g_bare[a_shape] : nullptr; }
+
+	int BareShapeOf(const RE::TESForm* a_base)
+	{
+		for (int k = 0; a_base && k < Frames::kShapeCount; ++k) {
+			if (g_bare[k] == a_base) {
+				return k;
+			}
+		}
+		return -1;
+	}
 
 	int FrameIndexOf(const RE::TESForm* a_base)
 	{
@@ -1143,6 +1179,9 @@ namespace Puzzles
 			}
 			if (const int fi = FrameIndexOf(a_ref->GetBaseObject()); fi >= 0) {
 				g_slots[a_slot].style = Frames::StyleOf(fi);  // (offered first next time)
+				g_slots[a_slot].bare = false;
+			} else if (BareShapeOf(a_ref->GetBaseObject()) >= 0) {
+				g_slots[a_slot].bare = true;
 			}
 		}
 		if (old) {
@@ -1163,12 +1202,15 @@ namespace Puzzles
 			auto old = a_frame.get();
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			const int fi = old ? FrameIndexOf(old->GetBaseObject()) : -1;
-			if (!old || fi < 0 || !player) {
+			const int bareShape = old ? BareShapeOf(old->GetBaseObject()) : -1;
+			if (!old || (fi < 0 && bareShape < 0) || !player) {
 				return;
 			}
-			const int index = Frames::Index(Frames::ShapeOf(fi), a_style);
-			auto*     base = FrameForm(index);
-			if (!base || index == fi) {
+			// a_style < 0: no frame at all (the puzzle on its own board)
+			const int shape = fi >= 0 ? Frames::ShapeOf(fi) : bareShape;
+			const int index = a_style >= 0 ? Frames::Index(shape, a_style) : -1;
+			auto*     base = a_style >= 0 ? FrameForm(index) : BareForm(shape);
+			if (!base || base == old->GetBaseObject()) {
 				if (done) {
 					done(a_frame);
 				}
@@ -1191,7 +1233,10 @@ namespace Puzzles
 				std::lock_guard lk(g_mtx);
 				g_placed.erase(old->GetFormID());
 				g_placed[ref->GetFormID()] = a_slot;
-				g_slots[a_slot].style = Frames::StyleOf(index);
+				if (a_style >= 0) {
+					g_slots[a_slot].style = Frames::StyleOf(index);
+				}
+				g_slots[a_slot].bare = a_style < 0;
 			}
 			DeleteRef(old.get());
 			View v;
@@ -1303,6 +1348,9 @@ namespace Puzzles
 					}
 					slot.finished = true;
 					slot.owned = true;
+					slot.bare = false;
+					slot.style = Frames::ClampStyle(slot.shape, slot.style >= 0 ? slot.style : Config::Get().defaultFrame);
+					slot.defaultStyle = slot.style;  // (the frame it was done in: "Default frame" on the wall)
 				}
 				if (auto ref = a_box.get()) {
 					{
@@ -1340,7 +1388,7 @@ namespace Puzzles
 	{
 		Place::Save(a_intfc);
 		std::lock_guard lk(g_mtx);
-		if (a_intfc->OpenRecord(kRecordSlots, 3)) {
+		if (a_intfc->OpenRecord(kRecordSlots, 4)) {
 			a_intfc->WriteRecordData(static_cast<std::uint32_t>(g_slots.size()));
 			for (const auto& s : g_slots) {
 				a_intfc->WriteRecordData(static_cast<std::uint8_t>(s.used));
@@ -1353,7 +1401,8 @@ namespace Puzzles
 				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.rows));
 				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.shape));
 				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.style));
-				const std::uint8_t flags = (s.known ? 2 : 0) | (s.finished ? 4 : 0) | (s.owned ? 8 : 0);
+				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.defaultStyle));
+				const std::uint8_t flags = (s.known ? 2 : 0) | (s.finished ? 4 : 0) | (s.owned ? 8 : 0) | (s.bare ? 16 : 0);
 				a_intfc->WriteRecordData(flags);
 				a_intfc->WriteRecordData(s.seed);
 				a_intfc->WriteRecordData(s.where);
@@ -1390,19 +1439,19 @@ namespace Puzzles
 	{
 		std::uint32_t type = 0, version = 0, length = 0;
 		while (a_intfc->GetNextRecordInfo(type, version, length)) {
-			if (type == kRecordSlots && (version == 2 || version == 3)) {
+			if (type == kRecordSlots && version >= 2 && version <= 4) {
 				std::uint32_t n = 0;
 				a_intfc->ReadRecordData(n);
 				std::lock_guard lk(g_mtx);
 				for (std::uint32_t i = 0; i < n; ++i) {
 					Slot          s;
 					std::uint8_t  used = 0, flags = 0;
-					std::int32_t  size = 1, cols = 0, rows = 0, shape = 0, style = -1;
+					std::int32_t  size = 1, cols = 0, rows = 0, shape = 0, style = -1, defStyle = -1;
 					std::uint32_t stateLen = 0;
 					RE::FormID    where = 0;
 					if (a_intfc->ReadRecordData(used) != 1 || !ReadString(a_intfc, s.id) || !ReadString(a_intfc, s.picture) || !ReadString(a_intfc, s.title) || (version >= 3 && !ReadString(a_intfc, s.print)) ||
 						a_intfc->ReadRecordData(size) != 4 || a_intfc->ReadRecordData(cols) != 4 || a_intfc->ReadRecordData(rows) != 4 ||
-						a_intfc->ReadRecordData(shape) != 4 || a_intfc->ReadRecordData(style) != 4 ||
+						a_intfc->ReadRecordData(shape) != 4 || a_intfc->ReadRecordData(style) != 4 || (version >= 4 && a_intfc->ReadRecordData(defStyle) != 4) ||
 						a_intfc->ReadRecordData(flags) != 1 || a_intfc->ReadRecordData(s.seed) != 4 || a_intfc->ReadRecordData(where) != 4 ||
 						a_intfc->ReadRecordData(s.madeDay) != 4 || a_intfc->ReadRecordData(stateLen) != 4 || stateLen > (1u << 24)) {
 						spdlog::error("Co-save: the puzzles couldn't be read past {}", i);
@@ -1422,6 +1471,8 @@ namespace Puzzles
 					s.known = (flags & 2) != 0;
 					s.finished = (flags & 4) != 0;
 					s.owned = (flags & 8) != 0;
+					s.bare = (flags & 16) != 0;
+					s.defaultStyle = defStyle >= 0 ? defStyle : (s.finished ? style : -1);  // (finished before there was one: its frame now)
 					s.where = 0;
 					if (where == kPlayerID) {
 						s.where = kPlayerID;

@@ -24,7 +24,7 @@ namespace Table
 	namespace
 	{
 		constexpr const char* kMenuName = "HearthpuzzleTable";
-		constexpr int kEsc = 0x01, kSpace = 0x39, kE = 0x12, kF = 0x21, kL = 0x26, kEnter = 0x1C, kLeft = 0xCB, kRight = 0xCD,
+		constexpr int kEsc = 0x01, kR = 0x13, kSpace = 0x39, kE = 0x12, kF = 0x21, kL = 0x26, kEnter = 0x1C, kLeft = 0xCB, kRight = 0xCD,
 		              kMinus = 0x0C, kEquals = 0x0D, kNumMinus = 0x4A, kNumPlus = 0x4E;
 
 		enum class Mode
@@ -64,7 +64,10 @@ namespace Table
 		};
 		std::map<int, Preview> g_previews;  // frame index -> picture
 		int                    g_frameIndex = -1;  // the frame it hangs in now
-		int                    g_pick = 0;          // the hang dialog's frame (in its shape's list)
+		int                    g_pick = 0;          // the frame (in its shape's list): the table's, or the hang dialog's (count: none)
+		bool                   g_slotBare = false;  // the puzzle's hung with no frame
+		int                    g_defaultStyle = -1; // the frame it was finished in
+		bool                   g_autoFramed = false;
 		bool                   g_scrollTo = true;   // bring the chosen frame into view
 		bool                   g_changing = false;  // a frame being swapped on the wall
 		float                  g_changeT = 0.0f;
@@ -291,12 +294,12 @@ namespace Table
 					Puzzles::BoardSize(pic.shape, bw, bh);
 					pz.Cut(v.cols, v.rows, bw, bh, v.seed);
 				}
-				// the frame menu: the pictures of the frames of this shape
+				// the pictures of the frames of this shape: the frame round the table's board, and the frame menus
 				std::map<int, Preview> previews;
-				if (a_frame) {
+				if (ok) {
 					std::error_code ec;
 					const auto      dir = std::filesystem::absolute(std::filesystem::path(L"Data\\SKSE\\Plugins\\Hearthpuzzle\\FramePreviews"), ec);
-					const auto&     sh = Frames::kShapes[Frames::ClampShape(v.shape)];
+					const auto&     sh = Frames::kShapes[Frames::ClampShape(pic.shape)];
 					// where the picture goes in each: "<stem> <w> <h> <x0> <y0> <x1> <y1>"
 					std::map<std::string, std::array<float, 6>> holes;
 					if (std::ifstream in(dir / L"holes.txt"); in) {
@@ -356,6 +359,12 @@ namespace Table
 				if (!a_frame) {
 					g_started = started;
 					g_complete = g_puzzle.Complete();
+					if (g_complete) {
+						g_completeT = g_time;  // (done before, never framed: it will be now)
+					}
+				}
+				if (a_mode != Mode::Hang || g_pick < Frames::StyleCount(pic.shape)) {
+					g_pick = Frames::ClampStyle(pic.shape, g_pick);  // (the shape's known now)
 				}
 				g_fit = true;
 				g_ready = true;
@@ -396,6 +405,12 @@ namespace Table
 				g_changing = false;
 				g_scrollTo = true;
 				g_pick = Frames::ClampStyle(v.shape, v.style >= 0 ? v.style : Config::Get().defaultFrame);
+				g_slotBare = v.bare;
+				g_defaultStyle = v.defaultStyle >= 0 ? v.defaultStyle : v.style;
+				g_autoFramed = false;
+				if (a_mode == Mode::Hang && v.bare) {
+					g_pick = Frames::StyleCount(v.shape);  // (no frame, as it was)
+				}
 				g_shape = v.shape;
 				if (auto ref = a_ref.get()) {
 					g_frameScale = ref->GetReferenceRuntimeData().refScale / 100.0f;
@@ -795,6 +810,16 @@ namespace Table
 			if (g_ghost && g_tex) {
 				a_dl->AddImage(TexId(g_tex), b0, b1, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 55));
 			}
+			// the frame it'll be in when it's done, round the board (its cut-out over the board)
+			const auto& shp = Frames::kShapes[Frames::ClampShape(g_shape)];
+			if (const auto it = g_previews.find(shp.first + std::clamp(g_pick, 0, shp.count - 1)); it != g_previews.end() && it->second.tex) {
+				const auto& f = it->second;
+				const float k = (b1.x - b0.x) / (std::max)(1.0f, f.hx1 - f.hx0);  // (across, and down: the cut-out fits the board)
+				const float ky = (b1.y - b0.y) / (std::max)(1.0f, f.hy1 - f.hy0);
+				const ImVec2 fo(b0.x - f.hx0 * k, b0.y - f.hy0 * ky);
+				a_dl->AddImage(TexId(f.tex), fo, fo + ImVec2(f.w * k, f.h * ky));
+				return;
+			}
 			a_dl->AddRect(b0 - ImVec2(1, 1), b1 + ImVec2(1, 1), Alpha(kWhite, 0.10f), 0.0f, 0, 1.0f);
 			const ImU32 br = Alpha(kWhite, 0.38f);
 			const float l = (std::min)(S(18) * unit, (b1.x - b0.x) * 0.1f), o = S(4);
@@ -941,20 +966,42 @@ namespace Table
 			TextC(a_dl, F.tiny, (a.x + b.x) * 0.5f, a.y - S(22), kGrey, "THE LID", 0.32f, 0.8f);
 		}
 
+		const char* TableFrameName()
+		{
+			const auto& sh = Frames::kShapes[Frames::ClampShape(g_shape)];
+			return Frames::kStyleNames[sh.first + std::clamp(g_pick, 0, sh.count - 1)];
+		}
+
 		std::vector<Btn> PlayButtons()
 		{
 			if (g_complete) {
-				return { { "Frame it", "ENTER" }, { "Stop for now", "ESC" } };
+				return { { "Frame it now", "ENTER" } };
 			}
 			return { { g_ghost ? "Hide picture" : "Show picture", "SPACE" }, { "Gather edges", "E" }, { "Reset view", "F" },
-				{ g_lid ? "Hide lid" : "Show lid", "L" }, { "Pack up" }, { "Stop for now", "ESC" } };
+				{ TableFrameName(), "R" }, { g_lid ? "Hide lid" : "Show lid", "L" }, { "Pack up" }, { "Stop for now", "ESC" } };
 		}
 
+		// done: framed in the frame round the table (it's that puzzle's frame from then on: "Default frame" on the wall)
 		void FrameIt()
 		{
-			const int  slot = g_slot;
+			if (g_autoFramed && g_closing) {
+				return;
+			}
+			g_autoFramed = true;
+			const int  slot = g_slot, style = g_pick;
 			const auto ref = g_ref;
-			RequestClose([slot, ref] { Puzzles::Finish(slot, ref); });
+			RequestClose([slot, ref, style] {
+				Puzzles::SetStyle(slot, style);
+				Puzzles::Finish(slot, ref);
+			});
+		}
+
+		// the frame round the table: the next one (it's kept: the puzzle's framed in it when it's done)
+		void NextTableFrame(int a_d)
+		{
+			const int n = Frames::StyleCount(Frames::ClampShape(g_shape));
+			g_pick = ((g_pick + a_d) % n + n) % n;
+			Puzzles::SetStyle(g_slot, g_pick);
 		}
 
 		void PackUp()
@@ -983,7 +1030,7 @@ namespace Table
 			const auto line = g_complete ? fmt::format("All {} pieces in place", total) : fmt::format("{} of {} pieces joined", g_puzzle.Placed(), total);
 			TextC(a_dl, F.tiny, cx, top + S(66), g_complete ? kWhite : kGrey, Upper(line), 0.3f, 0.8f);
 			if (g_complete) {
-				HintLine(a_dl, W, H - S(42), { { -1, "Frame it to take it with you, ready to hang" } });
+				HintLine(a_dl, W, H - S(42), { { -1, fmt::format("Framing it in {}: it'll be in your pack, ready to hang", TableFrameName()) } });
 			} else {
 				HintLine(a_dl, W, H - S(42), { { 0, "Drag pieces together" }, { 1, "Move the table" }, { 2, "Zoom" } });
 			}
@@ -998,15 +1045,16 @@ namespace Table
 				return;
 			}
 			if (g_complete) {
-				hit == 0 ? FrameIt() : RequestClose();
+				FrameIt();
 				return;
 			}
 			switch (hit) {
 			case 0: ToggleGhost(); break;
 			case 1: GatherEdges(); break;
 			case 2: FitView(); break;
-			case 3: g_lid = !g_lid; break;
-			case 4: PackUp(); break;
+			case 3: NextTableFrame(1); break;
+			case 4: g_lid = !g_lid; break;
+			case 5: PackUp(); break;
 			default: RequestClose(); break;
 			}
 		}
@@ -1104,6 +1152,8 @@ namespace Table
 				}
 			}
 		}
+		void MakePreviewTextures();
+
 		void DrawPuzzle()
 		{
 			auto*       bg = ImGui::GetBackgroundDrawList();
@@ -1119,10 +1169,14 @@ namespace Table
 				g_fit = false;
 				FitView();
 			}
+			MakePreviewTextures();
 			DrawTable(bg);
 			DockBehind(bg, W, H);
 			LidCorner(bg, W, H);
 			DrawPieces(bg);  // (a piece carried over the dock passes over its words)
+			if (g_complete && !g_autoFramed && g_time - g_completeT > 3.0f) {
+				FrameIt();  // done: framed by itself once the banner's had its moment
+			}
 			Toast(ImGui::GetForegroundDrawList(), W, H);
 			DockButtons(W, H);
 			PlayInput();
@@ -1229,13 +1283,64 @@ namespace Table
 			return clicked;
 		}
 
+		// The puzzle with no frame: the picture on its own board of card (with the seams, big)
+		void BarePicture(ImDrawList* a_dl, ImVec2 a_a, ImVec2 a_b, bool a_seams)
+		{
+			if (!g_tex || g_pw <= 0 || g_ph <= 0) {
+				return;
+			}
+			const ImVec2 box = a_b - a_a;
+			const float  pa = static_cast<float>(g_pw) / g_ph;
+			ImVec2       sz = box.x / box.y > pa ? ImVec2(box.y * pa, box.y) : ImVec2(box.x, box.x / pa);
+			sz = sz * 0.86f;
+			const ImVec2 a = a_a + (box - sz) * 0.5f, b = a + sz;
+			Shadow(a_dl, a, b, S(10), 0.7f);
+			a_dl->AddRectFilled(a - ImVec2(2, 2), b + ImVec2(2, 2), IM_COL32(196, 186, 168, 255));
+			a_dl->AddImage(TexId(g_tex), a, b);
+			const auto& pieces = g_puzzle.Pieces();
+			if (a_seams && !pieces.empty()) {
+				const float bw = g_puzzle.BoardW(), bh = g_puzzle.BoardH();
+				const int   alpha = static_cast<int>(std::clamp(sz.x / (std::max)(1, g_puzzle.Cols()) * 3.0f, 30.0f, 90.0f));
+				std::vector<ImVec2> pts;
+				for (const auto& p : pieces) {
+					pts.clear();
+					for (const auto& v : p.outline) {
+						pts.emplace_back(a.x + (p.home.x + v.x) / bw * sz.x, a.y + (p.home.y + v.y) / bh * sz.y);
+					}
+					a_dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), IM_COL32(20, 14, 8, alpha), ImDrawFlags_Closed, 1.0f);
+				}
+			}
+		}
+
+		bool BareTile(ImDrawList* a_dl, ImVec2 a_p, float a_tw, float a_th, bool a_sel, bool a_enabled)
+		{
+			ImGui::PushID("bare");
+			bool       hov = false;
+			const bool clicked = Clicked("##tile", a_p, a_p + ImVec2(a_tw, a_th + S(kLabelH)), &hov, a_enabled);
+			ImGui::PopID();
+			if (!ImGui::IsRectVisible(a_p, a_p + ImVec2(a_tw, a_th + S(kLabelH)))) {
+				return clicked;
+			}
+			const ImVec2 a = a_p, b = a_p + ImVec2(a_tw, a_th);
+			a_dl->AddRectFilledMultiColor(a, b, Alpha(kWhite, a_sel ? 0.08f : hov ? 0.06f : 0.025f), Alpha(kWhite, a_sel ? 0.08f : hov ? 0.06f : 0.025f),
+				Alpha(kWhite, 0.0f), Alpha(kWhite, 0.0f));
+			BarePicture(a_dl, a + ImVec2(S(10), S(10)), b - ImVec2(S(10), S(10)), false);
+			a_dl->AddRect(a, b, a_sel ? kWhite : hov ? Alpha(kWhite, 0.55f) : Alpha(kWhite, 0.12f), 0.0f, 0, a_sel ? 1.5f * g_ui : 1.0f);
+			if (a_sel) {
+				Diamond(a_dl, ImVec2((a.x + b.x) * 0.5f, a.y), S(5), kBlack, kWhite);
+			}
+			TextC(a_dl, F.tiny, (a.x + b.x) * 0.5f, b.y + S(7), a_sel || hov ? kWhite : kGrey, "NO FRAME", 0.12f, 0.8f);
+			return clicked;
+		}
+
 		// ---- the hang dialog: using the framed puzzle from the pack. A big preview of the chosen frame with the puzzle in
 		// it, every frame of its shape as a tile beside it; choosing one shows it straight away. Then it's placed.
 		void Hang()
 		{
-			const int slot = g_slot, style = g_pick;
-			RequestClose([slot, style] {
-				Puzzles::SetStyle(slot, style);
+			const int  slot = g_slot, style = g_pick;
+			const bool bare = g_pick >= Frames::StyleCount(Frames::ClampShape(g_shape));
+			RequestClose([slot, style, bare] {
+				bare ? Puzzles::SetBare(slot) : Puzzles::SetStyle(slot, style);
 				Place::BeginFrame(slot);
 			});
 		}
@@ -1244,8 +1349,8 @@ namespace Table
 
 		void StepPick(int a_d)
 		{
-			const auto& sh = Frames::kShapes[HangShape()];
-			g_pick = (g_pick + a_d + sh.count) % sh.count;
+			const int n = Frames::kShapes[HangShape()].count + 1;  // (and no frame, last)
+			g_pick = (g_pick + a_d + n) % n;
 			g_scrollTo = true;
 		}
 
@@ -1279,12 +1384,15 @@ namespace Table
 				dl->AddRectFilled(p0, p1, Alpha(kBlack, 0.35f));
 				dl->AddRectFilledMultiColor(p0, ImVec2(p1.x, p0.y + ph * 0.6f), IM_COL32(255, 230, 190, 14), IM_COL32(255, 230, 190, 14), IM_COL32(255, 230, 190, 0),
 					IM_COL32(255, 230, 190, 0));
-				const int index = sh.first + std::clamp(g_pick, 0, sh.count - 1);
-				if (const auto it = g_previews.find(index); it != g_previews.end()) {
+				const bool bare = g_pick >= sh.count;
+				const int  index = sh.first + std::clamp(g_pick, 0, sh.count - 1);
+				if (bare) {
+					BarePicture(dl, p0 + ImVec2(S(26), S(26)), p1 - ImVec2(S(26), S(26)), true);
+				} else if (const auto it = g_previews.find(index); it != g_previews.end()) {
 					FramedPicture(dl, it->second, p0 + ImVec2(S(26), S(26)), p1 - ImVec2(S(26), S(26)), true);
 				}
-				TextC(dl, F.sans, p0.x + pw * 0.5f, p1.y + S(14), kWhite, FitText(F.sans, Upper(Frames::kStyleNames[index]), 0.12f, pw), 0.12f, 0.8f);
-				TextC(dl, F.tiny, p0.x + pw * 0.5f, p1.y + S(42), kGrey, fmt::format("{} / {}", g_pick + 1, sh.count), 0.2f, 0.8f);
+				TextC(dl, F.sans, p0.x + pw * 0.5f, p1.y + S(14), kWhite, bare ? "NO FRAME" : FitText(F.sans, Upper(Frames::kStyleNames[index]), 0.12f, pw), 0.12f, 0.8f);
+				TextC(dl, F.tiny, p0.x + pw * 0.5f, p1.y + S(42), kGrey, fmt::format("{} / {}", g_pick + 1, sh.count + 1), 0.2f, 0.8f);
 				// the tiles
 				const float gx = p1.x + S(30), gw = b.x - S(40) - gx, gh = ph + S(64);
 				ImGui::SetCursorScreenPos(ImVec2(gx, p0.y));
@@ -1295,13 +1403,13 @@ namespace Table
 					const float  gap = S(14), inner = gw - S(16);
 					const int    cols = (std::max)(1, static_cast<int>((inner + gap) / (S(150) + gap)));
 					const float  tw = (inner - gap * (cols - 1)) / cols, th = tw * 0.80f, cellH = th + S(kLabelH) + gap;
-					for (int k = 0; k < sh.count; ++k) {
+					for (int k = 0; k <= sh.count; ++k) {
 						const ImVec2 p = origin + ImVec2((k % cols) * (tw + gap), (k / cols) * cellH);
-						if (FrameTile(gdl, sh.first + k, p, tw, th, k == g_pick, true)) {
+						if (k < sh.count ? FrameTile(gdl, sh.first + k, p, tw, th, k == g_pick, true) : BareTile(gdl, p, tw, th, g_pick >= sh.count, true)) {
 							g_pick = k;
 						}
 					}
-					const int rows = (sh.count + cols - 1) / cols;
+					const int rows = (sh.count + 1 + cols - 1) / cols;
 					ImGui::SetCursorScreenPos(origin + ImVec2(0, rows * cellH));
 					ImGui::Dummy(ImVec2(1, 1));
 					if (g_scrollTo) {
@@ -1386,12 +1494,12 @@ namespace Table
 			const float top = H - S(352);
 			TextC(bg, F.title, cx, top, kWhite, g_title, 0.01f, 0.9f);
 			const std::string sub =
-				g_frameIndex >= 0 ? fmt::format("{} frame   \xC2\xB7   size {:.0f}%", Frames::kStyleNames[g_frameIndex], g_frameScale * 100.0f) : fmt::format("size {:.0f}%", g_frameScale * 100.0f);
+				g_frameIndex >= 0 ? fmt::format("{} frame   \xC2\xB7   size {:.0f}%", Frames::kStyleNames[g_frameIndex], g_frameScale * 100.0f) : fmt::format("no frame   \xC2\xB7   size {:.0f}%", g_frameScale * 100.0f);
 			TextC(bg, F.tiny, cx, top + S(40), kGrey, Upper(sub), 0.3f, 0.8f);
 			DiamondRule(bg, cx, top + S(64), S(540));
 			// the strip of frames, each with this puzzle in it; the wheel scrolls it
 			const float  gap = S(14), tw = S(150), th = tw * 0.80f, stripH = th + S(kLabelH) + S(18);
-			const float  contentW = sh.count * tw + (sh.count - 1) * gap;
+			const float  contentW = (sh.count + 1) * tw + sh.count * gap;
 			const float  sw = (std::min)(W * 0.86f, contentW + S(8));
 			const ImVec2 sp(cx - sw * 0.5f, top + S(80));
 			BeginArea("##strip", sp, ImVec2(sw, stripH));
@@ -1412,6 +1520,9 @@ namespace Table
 						ChangeTo(k);
 					}
 				}
+				if (BareTile(dl, origin + ImVec2(sh.count * (tw + gap), 0), tw, th, cur < 0, !g_changing) && cur >= 0) {
+					ChangeTo(-1);  // no frame: the puzzle on its own board
+				}
 				ImGui::SetCursorScreenPos(origin + ImVec2(contentW, 0));
 				ImGui::Dummy(ImVec2(1, th + S(kLabelH)));
 			}
@@ -1422,22 +1533,44 @@ namespace Table
 			}
 			const int  slot = g_slot;
 			const auto ref = g_ref;
-			const int  hit = ButtonRow("##fb",
-				 { { "Smaller", "-" }, { "Larger", "+" }, { "Closer" }, { "Further" }, { "Move" }, { "Take down", nullptr, true }, { "Close", "ESC" } }, cx,
-				 sp.y + stripH + S(10), S(26));
+			// Unframe (the puzzle on its own board), and back to the frame it was finished in
+			enum Act { kSmaller, kLarger, kCloser, kFurther, kUnframe, kDefaultFrame, kMove, kTakeDown, kCloseMenu };
+			const auto&      shp = Frames::kShapes[WallShape()];
+			const int        defStyle = g_defaultStyle >= 0 ? std::clamp(g_defaultStyle, 0, shp.count - 1) : -1;
+			const int        cur = g_frameIndex >= 0 ? Frames::StyleOf(g_frameIndex) : -1;
+			std::vector<Btn> items{ { "Smaller", "-" }, { "Larger", "+" }, { "Closer" }, { "Further" } };
+			std::vector<Act> acts{ kSmaller, kLarger, kCloser, kFurther };
+			if (cur >= 0) {
+				items.push_back({ "Unframe", nullptr, false, !g_changing });
+				acts.push_back(kUnframe);
+			}
+			if (defStyle >= 0 && cur != defStyle) {
+				items.push_back({ "Default frame", nullptr, false, !g_changing });
+				acts.push_back(kDefaultFrame);
+			}
+			items.push_back({ "Move" });
+			acts.push_back(kMove);
+			items.push_back({ "Take down", nullptr, true });
+			acts.push_back(kTakeDown);
+			items.push_back({ "Close", "ESC" });
+			acts.push_back(kCloseMenu);
+			const int pressed = ButtonRow("##fb", items, cx, sp.y + stripH + S(10), S(24));
+			const int hit = pressed < 0 ? -1 : static_cast<int>(acts[pressed]);
 			switch (hit) {
-			case 0: Resize(-0.1f); break;
-			case 1: Resize(0.1f); break;
-			case 2: Puzzles::NudgeFrame(ref, -0.25f); break;
-			case 3: Puzzles::NudgeFrame(ref, 0.25f); break;
-			case 4:
+			case kSmaller: Resize(-0.1f); break;
+			case kLarger: Resize(0.1f); break;
+			case kCloser: Puzzles::NudgeFrame(ref, -0.25f); break;
+			case kFurther: Puzzles::NudgeFrame(ref, 0.25f); break;
+			case kUnframe: ChangeTo(-1); break;
+			case kDefaultFrame: ChangeTo(defStyle); g_scrollTo = true; break;
+			case kMove:
 				{
 					const float scale = g_frameScale;
 					RequestClose([slot, ref, scale] { Place::BeginFrame(slot, ref, scale); });
 					break;
 				}
-			case 5: RequestClose([slot, ref] { Puzzles::TakeDown(slot, ref); }); break;
-			case 6: RequestClose(); break;
+			case kTakeDown: RequestClose([slot, ref] { Puzzles::TakeDown(slot, ref); }); break;
+			case kCloseMenu: RequestClose(); break;
 			default: break;
 			}
 			HintLine(bg, W, H - S(42), { { 0, "Choose a frame: it changes on the wall" }, { 2, "Scroll the frames" } });
@@ -1658,6 +1791,8 @@ namespace Table
 					FitView();
 				} else if (k == kL) {
 					g_lid = !g_lid;
+				} else if (k == kR) {
+					NextTableFrame(1);
 				}
 			} else if (g_mode == Mode::Hang && g_ready) {
 				if (k == kEnter) {

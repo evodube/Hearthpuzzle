@@ -22,6 +22,8 @@ namespace Puzzles
 		std::uint32_t             seed = 0;
 		std::vector<std::uint8_t> state;     // the pieces' places (empty: not started)
 		bool                      finished = false;
+		bool                      bare = false;      // hung with no frame
+		int                       defaultStyle = -1; // the frame it was finished in
 		std::string               lidDds, frameDds;
 		int Pieces() const;
 	};
@@ -35,6 +37,8 @@ namespace Puzzles
 	RE::TESBoundObject* BoxForm();
 	RE::TESBoundObject* FrameForm(int a_index);              // Frames::Index(shape, style)
 	int                 FrameIndexOf(const RE::TESForm* a_base);  // -1: not one of our frames
+	RE::TESBoundObject* BareForm(int a_shape);                    // a finished puzzle hung with no frame
+	int                 BareShapeOf(const RE::TESForm* a_base);  // -1: not one of those
 	// The board in the table's units for a shape: its long side 1000
 	void BoardSize(int a_shape, float& a_w, float& a_h);
 
@@ -43,9 +47,11 @@ namespace Puzzles
 	void FramePlaced(int a_slot, RE::TESObjectREFR* a_ref, RE::ObjectRefHandle a_moved);
 
 	// A hung frame (any thread: the work runs on the main thread)
+	// a_style < 0: no frame (the puzzle on its own board)
 	void ChangeFrame(int a_slot, RE::ObjectRefHandle a_frame, int a_style, std::function<void(RE::ObjectRefHandle)> a_done);
 	void ScaleFrame(RE::ObjectRefHandle a_frame, float a_scale);
 	void SetStyle(int a_slot, int a_style);  // the frame it's offered in next (the hang dialog's choice)
+	void SetBare(int a_slot);                // ...or none: hung on its own board next
 	void NudgeFrame(RE::ObjectRefHandle a_frame, float a_distance);  // + = away from the wall
 
 	// From the table (any thread: the game's part runs on the main thread)
