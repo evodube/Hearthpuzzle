@@ -89,6 +89,49 @@ namespace Table
 		std::atomic<bool> g_closing{ false };
 
 
+		// ------------------------------------------------------------------ the world's sounds, quiet while you puzzle
+		// (the game pausing doesn't stop a fire's or the wind's loops). Only the categories under the audio menu's
+		// sliders are turned down: the sliders' own categories (Master, Effects, Voice, Music...) are never touched, as
+		// the game keeps those in SkyrimPrefs.ini. Theirs come back as they were when the table closes, and anything
+		// left at 0 is put back on the next load (RepairSound). bMuteWorld. Main thread.
+		std::vector<std::pair<RE::BGSSoundCategory*, float>> g_hushed;
+
+		void HushWorld(bool a_hush)
+		{
+			if (a_hush) {
+				auto* dh = RE::TESDataHandler::GetSingleton();
+				if (!g_hushed.empty() || !dh || !Config::Get().muteWorld) {
+					return;
+				}
+				for (auto* c : dh->GetFormArray<RE::BGSSoundCategory>()) {
+					if (!c || c->IsMenuCategory()) {
+						continue;  // (a slider in the audio settings: the player's own, saved by the game)
+					}
+					const float v = c->GetCategoryVolume();
+					if (v > 0.0f) {
+						g_hushed.emplace_back(c, v);
+						c->SetCategoryVolume(0.0f);
+					}
+				}
+				spdlog::info("Table: the world hushed ({} sound categories turned down)", g_hushed.size());
+				return;
+			}
+			if (g_hushed.empty()) {
+				return;
+			}
+			int off = 0;
+			for (const auto& [c, v] : g_hushed) {
+				c->SetCategoryVolume(v);
+				if (c->GetCategoryVolume() <= 0.0001f) {
+					++off;
+				}
+			}
+			if (off > 0) {
+				spdlog::warn("Table: {} sound categories didn't come back up (they will on the next load)", off);
+			}
+			g_hushed.clear();
+		}
+
 		// ------------------------------------------------------------------ the menu: pauses the game, blurs it
 		bool g_blurred = false, g_hidHud = false;
 
@@ -199,6 +242,7 @@ namespace Table
 			}
 			Overlay::SetOpen(false);
 			Music::SetOn(false);
+			HushWorld(false);
 			if (a_hide) {
 				ShowMenu(false);
 			}
@@ -359,6 +403,9 @@ namespace Table
 				}
 			}
 			Overlay::SetOpen(true);
+			if (a_mode != Mode::Frame) {  // (a hung frame's menu: the world's in sight, and heard)
+				HushWorld(true);
+			}
 			ShowMenu(true);
 			Load(token, std::move(v), a_mode);
 			return true;

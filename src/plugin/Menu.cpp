@@ -139,6 +139,8 @@ namespace Menu
 			UI::SeparatorText("The puzzle table");
 			Changed(UI::SliderFloat("Sound volume", &v.soundVolume, 0.0f, 1.0f, "%.2f"));
 			Hint("Pieces joining, the lid, finishing (0 for none).");
+			Changed(UI::Checkbox("Quiet the world while puzzling", &v.muteWorld));
+			Hint("Fires, wind and voices hush at the table and come back when you close it. Your audio settings aren't changed.");
 			Changed(UI::SliderFloat("Music volume", &v.musicVolume, 0.0f, 1.0f, "%.2f"));
 			Hint("The tavern music while you puzzle (0 for none). Changes at once; tracks are the .ogg files in Hearthpuzzle\\Music.");
 			Changed(UI::SliderFloat("Mouse speed", &v.mouseSpeed, 0.1f, 4.0f, "%.2f"));
