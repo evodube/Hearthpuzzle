@@ -8,7 +8,7 @@
 namespace Art
 {
 	inline constexpr const char* kLidShape = "HPLid";
-	inline constexpr const char* kPictureShape = "HPPicture";
+	inline constexpr const char* kPictureShape = "SGPicture";  // (Hearthframe's frames)
 
 	std::string           ToUtf8(const std::filesystem::path& a_path);
 	std::filesystem::path FromUtf8(const std::string& a_text);

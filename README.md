@@ -4,7 +4,9 @@ An SKSE plugin for **Skyrim Special Edition / Anniversary Edition**: jigsaw puzz
 screenshots you take in the game. Buy them from general goods merchants or find them on the people you kill, set the box
 down on a table, open it and play: the game pauses and the pieces are tipped out on a table with real tabs and blanks,
 snapping together as you fit them. Stop whenever you like and carry on later. Finished, it's framed (still looking
-like a jigsaw) and you can hang it on a wall.
+like a jigsaw) and hangs on a wall in one of [Hearthframe](https://github.com/evodube/Hearthframe)'s 59 frames, placed
+and managed the way Hearthframe does it. Hearthframe must be installed: Hearthpuzzle uses its frame meshes and frame
+pictures (Artisanix art that ships with Hearthframe) and doesn't ship them itself.
 
 See `assets/download/README.txt` for how to play, and `Hearthpuzzle.ini` for the settings.
 
@@ -17,7 +19,7 @@ The plugin file, meshes, textures and sounds are made by scripts (Python 3 + Pil
 
 ```
 python3 tools/make_assets.py   # meshes (with collision) and textures, tools/bounds.json
-python3 tools/make_esp.py      # Hearthpuzzle.esp + src/plugin/EspIds.h (form IDs never change once released)
+python3 tools/make_esp.py      # Hearthpuzzle.esp + src/plugin/EspIds.h + src/plugin/Frames.h (form IDs never change once released)
 python3 tools/make_sounds.py   # the table's sounds
 ```
 

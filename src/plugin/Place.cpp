@@ -3,6 +3,8 @@
 #include "Place.h"
 
 #include "Art.h"
+#include "Config.h"
+#include "Frames.h"
 #include "Puzzles.h"
 
 namespace Place
@@ -16,8 +18,8 @@ namespace Place
 		constexpr float         kDefaultOffset = 0.3f;
 		constexpr float         kMinOffset = -40.0f;  // a wall's collision often sits in front of what you see
 		constexpr float         kMaxOffset = 12.0f;
-		constexpr float         kMinScale = 0.4f;
-		constexpr float         kMaxScale = 2.5f;
+		constexpr float         kMinScale = 0.3f;  // (Hearthframe's: 30% to 300%)
+		constexpr float         kMaxScale = 3.0f;
 
 		enum class Mode
 		{
@@ -33,7 +35,7 @@ namespace Place
 			float               scale = 1.0f;
 			float               offset = kDefaultOffset;
 			float               turn = 0.0f;
-			bool                portrait = false;
+			int                 shape = 0, style = 0;  // a frame: Hearthframe's frame (Frames.h)
 			std::string         title, dds;
 		};
 
@@ -143,7 +145,7 @@ namespace Place
 
 		RE::TESBoundObject* BaseFor(const Placement& a_pl)
 		{
-			return a_pl.mode == Mode::Box ? Puzzles::BoxForm() : Puzzles::FrameForm(a_pl.portrait);
+			return a_pl.mode == Mode::Box ? Puzzles::BoxForm() : Puzzles::FrameForm(Frames::Index(a_pl.shape, a_pl.style));
 		}
 
 		void SetRefScale(RE::TESObjectREFR* a_ref, float a_scale)
@@ -200,6 +202,7 @@ namespace Place
 				player->GetWorldspace(), nullptr, nullptr, RE::ObjectRefHandle(), false, true);
 			if (auto old = a_pl.moving.get(); old && old->Get3D()) {
 				old->Get3D()->SetAppCulled(true);
+				old->SetCollision(false);  // (the aim goes through it to the wall)
 			}
 			if (auto ref = handle.get()) {
 				ref->SetCollision(false);
@@ -336,7 +339,13 @@ namespace Place
 				return;
 			}
 			a_pl.title = v.title;
-			a_pl.portrait = v.portrait;
+			a_pl.shape = v.shape;
+			a_pl.style = Frames::ClampStyle(v.shape, v.style >= 0 ? v.style : Config::Get().defaultFrame);
+			if (auto old = a_pl.moving.get()) {
+				if (const int fi = Puzzles::FrameIndexOf(old->GetBaseObject()); fi >= 0) {
+					a_pl.style = Frames::StyleOf(fi);
+				}
+			}
 			a_pl.dds = a_pl.mode == Mode::Box ? v.lidDds : v.frameDds;
 			std::error_code ec;
 			if (!std::filesystem::exists(Art::DataPath(a_pl.dds), ec)) {
@@ -372,6 +381,12 @@ namespace Place
 
 	bool IsPlacing() { return g_placing; }
 
+	bool IsPlacingFrame()
+	{
+		std::lock_guard lk(g_mtx);
+		return g_placement && g_placement->mode == Mode::Frame;
+	}
+
 	bool GetHint(Hint& a_out)
 	{
 		std::lock_guard lk(g_mtx);
@@ -381,6 +396,14 @@ namespace Place
 		a_out.title = g_placement->title;
 		a_out.frame = g_placement->mode == Mode::Frame;
 		a_out.why = g_why;
+		if (a_out.frame) {
+			const int sh = g_placement->shape;
+			a_out.frameName = Frames::kStyleNames[Frames::Index(sh, g_placement->style)];
+			a_out.frameNo = g_placement->style + 1;
+			a_out.frameCount = Frames::StyleCount(sh);
+			a_out.scale = g_placement->scale;
+			a_out.distance = g_placement->offset - kDefaultOffset;
+		}
 		return true;
 	}
 
@@ -406,8 +429,18 @@ namespace Place
 		if (g_placement->mode == Mode::Box) {
 			g_placement->turn += a_dir * (a_fine ? 3.0f : 15.0f) * kPi / 180.0f;
 		} else {
-			g_placement->scale = std::clamp(std::round((g_placement->scale + (a_fine ? 0.02f : 0.1f) * a_dir) * 100.0f) / 100.0f, kMinScale, kMaxScale);
+			g_placement->scale = std::clamp(std::round((g_placement->scale + 0.1f * a_dir) * 100.0f) / 100.0f, kMinScale, kMaxScale);
 		}
+	}
+
+	void CycleFrame(int a_dir)
+	{
+		std::lock_guard lk(g_mtx);
+		if (!g_placement || g_placement->mode != Mode::Frame) {
+			return;
+		}
+		const int n = Frames::StyleCount(g_placement->shape);
+		g_placement->style = ((g_placement->style + a_dir) % n + n) % n;
 	}
 
 	void Nudge(int a_steps)
@@ -441,6 +474,7 @@ namespace Place
 			DeletePreview();
 			if (auto old = pl->moving.get(); old && old->Get3D()) {
 				old->Get3D()->SetAppCulled(false);
+				old->SetCollision(true);
 			}
 			if (a_notify) {
 				Art::Notify("Cancelled");

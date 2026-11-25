@@ -16,6 +16,10 @@ namespace Config
 		// [Puzzles] how many pieces each size has (about: the grid fits the picture)
 		int pieces[4] = { 48, 108, 300, 500 };
 
+		// [Frames] hanging a finished puzzle (Hearthframe's frames, Hearthframe's controls)
+		int resizeWith = 0;    // 0: wheel and Left / Right size it, 1: Left / Right only (the wheel zooms the camera), 2: the wheel only
+		int defaultFrame = 7;  // the frame offered first, in each shape's list (7: Rustic Dark Oak / Smoked Oak)
+
 		// [Shops]
 		bool  shops = true;          // general goods merchants sell puzzles
 		int   perShop = 2;           // how many they have in at a time (at most)

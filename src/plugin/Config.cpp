@@ -56,6 +56,8 @@ namespace Config
 		for (int i = 0; i < 4; ++i) {
 			v.pieces[i] = std::clamp(ReadInt("Puzzles", kKeys[i], v.pieces[i]), 6, 1500);
 		}
+		v.resizeWith = std::clamp(ReadInt("Frames", "iResizeWith", v.resizeWith), 0, 2);
+		v.defaultFrame = std::clamp(ReadInt("Frames", "iDefaultFrame", v.defaultFrame), 0, 28);
 		v.shops = ReadInt("Shops", "bShops", v.shops ? 1 : 0) != 0;
 		v.perShop = std::clamp(ReadInt("Shops", "iPerShop", v.perShop), 0, 6);
 		v.restockDays = std::clamp(ReadFloat("Shops", "fRestockDays", v.restockDays), 0.0f, 60.0f);

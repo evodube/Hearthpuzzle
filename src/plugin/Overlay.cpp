@@ -301,11 +301,20 @@ namespace Overlay
 				return false;
 			}
 			const auto code = btn->GetIDCode();
+			const int  resize = Config::Get().resizeWith;
+			const bool frame = Place::IsPlacingFrame();
 			if (a_e->GetDevice() == RE::INPUT_DEVICE::kMouse) {
-				return true;  // the buttons and the wheel (the mouse's movement isn't a button: the camera still turns)
+				using MouseKey = RE::BSWin32MouseDevice::Key;
+				if (code == MouseKey::kWheelUp || code == MouseKey::kWheelDown) {
+					return !(frame && resize == 1 && !g_shift);  // (Left / Right only: the wheel zooms the camera)
+				}
+				return true;  // the buttons (the mouse's movement isn't a button: the camera still turns)
 			}
 			if (a_e->GetDevice() == RE::INPUT_DEVICE::kKeyboard) {
-				return code == kEsc || code == kUp || code == kDown || code == kLeft || code == kRight;
+				if (code == kLeft || code == kRight) {
+					return !(frame && resize == 2 && !g_shift);
+				}
+				return code == kEsc || code == kUp || code == kDown;
 			}
 			return false;
 		}
@@ -317,10 +326,20 @@ namespace Overlay
 				return;
 			}
 			const auto code = btn->GetIDCode();
+			const int  resize = Config::Get().resizeWith;
+			const bool frame = Place::IsPlacingFrame();
+			// a frame, as Hearthframe hangs one: the wheel / Left, Right size it, Shift with them picks the frame
+			auto step = [&](int a_dir, bool a_allowed) {
+				if (frame && g_shift) {
+					Place::CycleFrame(a_dir);
+				} else if (!frame || a_allowed) {
+					Place::Wheel(a_dir, g_shift.load());
+				}
+			};
 			if (a_e->GetDevice() == RE::INPUT_DEVICE::kMouse) {
 				using MouseKey = RE::BSWin32MouseDevice::Key;
 				if (code == MouseKey::kWheelUp || code == MouseKey::kWheelDown) {
-					Place::Wheel(code == MouseKey::kWheelUp ? 1 : -1, g_shift.load());
+					step(code == MouseKey::kWheelUp ? 1 : -1, resize != 1);
 				} else if (code == 0) {
 					Place::RequestPlace();
 				} else if (code == 1) {
@@ -332,7 +351,7 @@ namespace Overlay
 				} else if (code == kUp || code == kDown) {
 					Place::Nudge((code == kUp ? -1 : 1) * (g_shift ? 8 : 1));
 				} else if (code == kLeft || code == kRight) {
-					Place::Wheel(code == kRight ? 1 : -1, g_shift.load());
+					step(code == kRight ? 1 : -1, resize != 2);
 				}
 			} else if (a_e->GetDevice() == RE::INPUT_DEVICE::kGamepad) {
 				using Pad = RE::BSWin32GamepadDevice::Key;
@@ -342,6 +361,10 @@ namespace Overlay
 					Place::Cancel(true);
 				} else if (code == Pad::kLeftShoulder || code == Pad::kRightShoulder) {
 					Place::Wheel(code == Pad::kRightShoulder ? 1 : -1, false);
+				} else if (code == Pad::kLeft || code == Pad::kRight) {
+					Place::CycleFrame(code == Pad::kRight ? 1 : -1);
+				} else if (code == Pad::kUp || code == Pad::kDown) {
+					Place::Nudge(code == Pad::kUp ? -1 : 1);
 				}
 			}
 		}
@@ -601,7 +624,11 @@ namespace Overlay
 					ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
 			ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.52f, 1.0f), "%s: %s", h.frame ? "Hanging" : "Setting down", h.title.c_str());
 			if (h.frame) {
-				ImGui::TextUnformatted("Left-click: hang it    Wheel / Left, Right: size    Up, Down: off the wall    Right-click, Esc: cancel");
+				ImGui::Text("Frame: %s (%d of %d)    Size: %.0f%%    Distance from the wall: %+.2f", h.frameName.c_str(), h.frameNo, h.frameCount,
+					h.scale * 100.0f, h.distance);
+				const int r = Config::Get().resizeWith;
+				ImGui::TextDisabled("Left-click: hang it    %s: size    Shift + %s: frame    Up, Down: distance (Shift: big steps)    Right-click, Esc: cancel",
+					r == 1 ? "Left, Right" : r == 2 ? "Wheel" : "Wheel / Left, Right", r == 1 ? "Left, Right" : r == 2 ? "wheel" : "wheel / Left, Right");
 			} else {
 				ImGui::TextUnformatted("Left-click: put it here    Wheel / Left, Right: turn (Shift: finely)    Right-click, Esc: cancel");
 			}

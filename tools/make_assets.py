@@ -6,9 +6,8 @@
   Data/meshes/Hearthpuzzle/Box.nif            the puzzle box set down in the world (activator, static collision);
                                               its lid ("HPLid") shows the box's own picture, put on by the DLL
   Data/meshes/Hearthpuzzle/BoxItem.nif        the same box as an item (falls and rolls: clutter collision)
-  Data/meshes/Hearthpuzzle/FrameLandscape.nif the finished puzzle, framed, on a wall (front +Y, back at y = 0, centred);
-  Data/meshes/Hearthpuzzle/FramePortrait.nif  its picture ("HPPicture") is the puzzle, seams and all, from the DLL
-  Data/meshes/Hearthpuzzle/FrameItem.nif      a framed puzzle as an item
+  Data/meshes/Hearthpuzzle/FrameItem.nif      a framed puzzle as an item in your pack (on a wall it hangs in one of
+                                              Hearthframe's frames: see tools/frames.py)
   Data/textures/Hearthpuzzle/*.dds            the box's card, the frame's wood, the art shown before the DLL's is on
 
 and tools/bounds.json (each mesh's bounds, for the plugin's OBND). Units are game units (about 1.4 cm), z up.
@@ -195,7 +194,6 @@ def textures():
     art = box_art(512, 384)
     dds(os.path.join(TEXTURES, "lid_blank.dds"), art)
     dds(os.path.join(TEXTURES, "picture_blank.dds"), seams(painted_scene(512, 384, 7), 8, 6, 3))
-    dds(os.path.join(TEXTURES, "picture_blank_p.dds"), seams(painted_scene(384, 512, 8), 6, 8, 4))
     dds(os.path.join(TEXTURES, "card.dds"), card(256, 256))
     dds(os.path.join(TEXTURES, "wood.dds"), wood(512, 128))
     art.save(os.path.join(ROOT, "assets", "box_art.png"))
@@ -288,9 +286,7 @@ def main():
     box = box_meshes()
     write("Box", box, collision(box, dynamic=False))
     write("BoxItem", box, collision(box, dynamic=True, mass=0.6))
-    land, port = frame_meshes(False), frame_meshes(True)
-    write("FrameLandscape", land, collision(land, dynamic=False, pad=0.3))
-    write("FramePortrait", port, collision(port, dynamic=False, pad=0.3))
+    land = frame_meshes(False)
     write("FrameItem", land, collision(land, dynamic=True, mass=1.5))
     json.dump({"bounds": BOUNDS, "picture": {"w": PIC_L[0], "h": PIC_L[1], "back": PIC_BACK}},
               open(os.path.join(ROOT, "tools", "bounds.json"), "w"), indent=1)

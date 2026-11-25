@@ -6,6 +6,7 @@
 #include "Config.h"
 #include "Dds.h"
 #include "EspIds.h"
+#include "Frames.h"
 #include "Pictures.h"
 #include "Place.h"
 #include "Table.h"
@@ -31,7 +32,8 @@ namespace Puzzles
 			std::string               id, picture, title;
 			int                       size = 1;
 			int                       cols = 0, rows = 0;
-			bool                      portrait = false, known = false, finished = false;
+			int                       shape = 0, style = -1;
+			bool                      known = false, finished = false;
 			bool                      owned = false;  // the player has had it (it isn't just a merchant's stock)
 			std::uint32_t             seed = 0;
 			RE::FormID                where = 0;      // the container (or dropped reference) it was last put in
@@ -46,7 +48,8 @@ namespace Puzzles
 
 		std::array<RE::TESObjectBOOK*, EspIds::kSlots> g_books{};
 		RE::TESBoundObject*                            g_box = nullptr;
-		RE::TESBoundObject*                            g_frame[2]{};
+		std::array<RE::TESBoundObject*, Frames::kFrameCount> g_frames{};
+		bool                                           g_hearthframe = false;
 		RE::BGSKeyword*                                g_clutter = nullptr;
 		RE::BGSKeyword*                                g_npc = nullptr;
 		std::mt19937                                   g_rng{ std::random_device{}() };
@@ -198,24 +201,28 @@ namespace Puzzles
 			g_jobs.Run([a_slot, a_id, a_file] {
 				Pictures::Loaded pic;
 				std::string      err;
-				if (!Pictures::Load(a_file, 512, pic, err)) {
+				if (!Pictures::Load(a_file, 512, -1, pic, err)) {
 					spdlog::error("Puzzle {}: can't read its picture {}: {}", a_slot + 1, a_file, err);
 					return;
 				}
-				// the lid is 4:3 lying: a standing picture sits in the middle of it
+				// the lid is 4:3 lying: the picture as big as it fits, in the middle
 				constexpr int W = 512, H = 384;
 				std::vector<std::uint8_t> lid(static_cast<std::size_t>(W) * H * 4);
 				for (std::size_t i = 0; i < lid.size(); i += 4) {
 					lid[i] = 20, lid[i + 1] = 34, lid[i + 2] = 52, lid[i + 3] = 255;
 				}
-				const int margin = 16;
-				const int ph = H - 2 * margin;
-				const int pw = pic.portrait ? ph * 3 / 4 : W - 2 * margin;
+				const int   margin = 16;
+				const float aspect = static_cast<float>(pic.w) / pic.h;
+				int         pw = W - 2 * margin, ph = static_cast<int>(pw / aspect);
+				if (ph > H - 2 * margin) {
+					ph = H - 2 * margin;
+					pw = static_cast<int>(ph * aspect);
+				}
 				std::vector<std::uint8_t> fitted;
 				if (!Dds::FitPixels(pic.rgba.data(), pic.w, pic.h, pw, ph, fitted)) {
 					return;
 				}
-				const int x0 = (W - pw) / 2, y0 = margin;
+				const int x0 = (W - pw) / 2, y0 = (H - ph) / 2;
 				for (int y = 0; y < ph; ++y) {
 					std::memcpy(&lid[(static_cast<std::size_t>(y0 + y) * W + x0) * 4], &fitted[static_cast<std::size_t>(y) * pw * 4], static_cast<std::size_t>(pw) * 4);
 				}
@@ -242,7 +249,7 @@ namespace Puzzles
 					return;
 				}
 				// the picture's shape, now it's known
-				SKSE::GetTaskInterface()->AddTask([a_slot, a_id, portrait = pic.portrait, dds] {
+				SKSE::GetTaskInterface()->AddTask([a_slot, a_id, shape = pic.shape, dds] {
 					bool rename = false;
 					{
 						std::lock_guard lk(g_mtx);
@@ -252,8 +259,8 @@ namespace Puzzles
 						}
 						if (!s.known) {
 							s.known = true;
-							s.portrait = portrait;
-							jig::GridFor(Config::Get().pieces[std::clamp(s.size, 0, 3)], portrait ? 0.75f : 4.0f / 3.0f, s.cols, s.rows);
+							s.shape = shape;
+							jig::GridFor(Config::Get().pieces[std::clamp(s.size, 0, 3)], Frames::Aspect(shape), s.cols, s.rows);
 							rename = true;
 						}
 					}
@@ -270,14 +277,15 @@ namespace Puzzles
 		bool MakeFrame(const Slot& a_s, std::string& a_err)
 		{
 			Pictures::Loaded pic;
-			if (!Pictures::Load(a_s.picture, 1024, pic, a_err)) {
+			if (!Pictures::Load(a_s.picture, 1024, a_s.known ? a_s.shape : -1, pic, a_err)) {
 				return false;
 			}
-			const int   W = pic.w, H = pic.h;
-			const float boardW = pic.portrait ? 750.0f : 1000.0f, boardH = pic.portrait ? 1000.0f : 750.0f;
+			const int W = pic.w, H = pic.h;
+			float     boardW = 1000.0f, boardH = 1000.0f;
+			BoardSize(pic.shape, boardW, boardH);
 			jig::Puzzle pz;
 			int         cols = a_s.cols, rows = a_s.rows;
-			if (cols <= 0 || rows <= 0) {
+			if (cols <= 0 || rows <= 0 || !a_s.known || a_s.shape != pic.shape) {
 				jig::GridFor(Config::Get().pieces[std::clamp(a_s.size, 0, 3)], boardW / boardH, cols, rows);
 			}
 			pz.Cut(cols, rows, boardW, boardH, a_s.seed);
@@ -614,6 +622,10 @@ namespace Puzzles
 							return;
 						}
 						if (v.finished) {
+							if (!HearthframeInstalled()) {
+								Art::Notify("Framed puzzles hang in Hearthframe's frames - install Hearthframe to hang it");
+								return;
+							}
 							Place::BeginFrame(slot);
 						} else {
 							Place::BeginBox(slot);
@@ -630,7 +642,7 @@ namespace Puzzles
 				}
 				auto  target = a_event->objectActivated;
 				auto* base = target->GetBaseObject();
-				if (!base || (base != g_box && !IsFrameForm(base))) {
+				if (!base || (base != g_box && FrameIndexOf(base) < 0)) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				int slot = -1;
@@ -739,8 +751,10 @@ namespace Puzzles
 			return false;
 		}
 		g_box = dh->LookupForm<RE::TESObjectACTI>(EspIds::kBox, EspIds::kPlugin);
-		for (int i = 0; i < 2; ++i) {
-			g_frame[i] = dh->LookupForm<RE::TESObjectACTI>(EspIds::kFrame[i], EspIds::kPlugin);
+		int frames = 0;
+		for (int i = 0; i < Frames::kFrameCount; ++i) {
+			g_frames[i] = dh->LookupForm<RE::TESObjectACTI>(EspIds::kFrameFirst + i, EspIds::kPlugin);
+			frames += g_frames[i] ? 1 : 0;
 		}
 		int books = 0;
 		for (int i = 0; i < EspIds::kSlots; ++i) {
@@ -749,7 +763,7 @@ namespace Puzzles
 		}
 		// on 1.5.97 a light plugin may be loaded by Backported ESL Support, whose numbering the lookup above doesn't
 		// follow: our forms found by the file they came from instead (as Hearthshop does)
-		if (!g_box || books < EspIds::kSlots) {
+		if (!g_box || books < EspIds::kSlots || frames < Frames::kFrameCount) {
 			auto ours = [](RE::TESForm* a_f) {
 				auto* file = a_f ? a_f->GetFile(0) : nullptr;
 				return file && _stricmp(std::string(file->GetFilename()).c_str(), EspIds::kPlugin) == 0;
@@ -762,10 +776,9 @@ namespace Puzzles
 				if (local == (EspIds::kBox & 0xFFF)) {
 					g_box = f;
 				}
-				for (int i = 0; i < 2; ++i) {
-					if (local == (EspIds::kFrame[i] & 0xFFF)) {
-						g_frame[i] = f;
-					}
+				const int fi = static_cast<int>(local) - static_cast<int>(EspIds::kFrameFirst & 0xFFF);
+				if (fi >= 0 && fi < Frames::kFrameCount) {
+					g_frames[fi] = f;
 				}
 			}
 			books = 0;
@@ -781,7 +794,11 @@ namespace Puzzles
 			for (auto* b : g_books) {
 				books += b ? 1 : 0;
 			}
-			spdlog::info("Forms found by their file (the plugin's numbering didn't match): box {}, {} puzzle items", g_box != nullptr, books);
+			frames = 0;
+			for (auto* f : g_frames) {
+				frames += f ? 1 : 0;
+			}
+			spdlog::info("Forms found by their file (the plugin's numbering didn't match): box {}, {} puzzle items, {} frames", g_box != nullptr, books, frames);
 		}
 		g_clutter = RE::TESForm::LookupByID<RE::BGSKeyword>(kVendorItemClutter);
 		for (auto* kw : dh->GetFormArray<RE::BGSKeyword>()) {
@@ -793,8 +810,8 @@ namespace Puzzles
 		if (!g_npc) {
 			g_npc = RE::TESForm::LookupByID<RE::BGSKeyword>(0x00013794);
 		}
-		spdlog::info("Forms: box {}, frames {}/{}, puzzle items {}/{}, clutter keyword {}, NPC keyword {}", g_box != nullptr, g_frame[0] != nullptr,
-			g_frame[1] != nullptr, books, EspIds::kSlots, g_clutter != nullptr, g_npc != nullptr);
+		spdlog::info("Forms: box {}, frames {}/{}, puzzle items {}/{}, clutter keyword {}, NPC keyword {}", g_box != nullptr, frames,
+			Frames::kFrameCount, books, EspIds::kSlots, g_clutter != nullptr, g_npc != nullptr);
 		if (auto* ui = RE::UI::GetSingleton()) {
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(&g_sink);
 		}
@@ -807,7 +824,21 @@ namespace Puzzles
 		fs::create_directories(Pictures::ScreenshotFolder(), ec);
 		fs::create_directories(Art::DataPath("textures\\Hearthpuzzle\\Made"), ec);
 		spdlog::info("Pictures: {} in {}", Pictures::List().size(), Art::ToUtf8(Pictures::Folder()));
-		return g_box && g_frame[0] && g_frame[1] && books == EspIds::kSlots;
+		// the frames are Hearthframe's meshes
+		{
+			int found = 0;
+			for (const auto* stem : Frames::kStems) {
+				found += fs::exists(Art::DataPath(std::string("meshes\\Hearthframe\\") + stem + ".nif"), ec) ? 1 : 0;
+			}
+			g_hearthframe = found > 0;
+			if (found < Frames::kFrameCount) {
+				spdlog::warn("Hearthframe's frame meshes: {} of {} found in Data\\meshes\\Hearthframe - {}", found, Frames::kFrameCount,
+					found ? "the missing ones show nothing" : "install Hearthframe to hang finished puzzles");
+			} else {
+				spdlog::info("Hearthframe's frames: all {} found", found);
+			}
+		}
+		return g_box && frames == Frames::kFrameCount && books == EspIds::kSlots;
 	}
 
 	void OnGameLoaded()
@@ -862,7 +893,8 @@ namespace Puzzles
 		a_out.size = s.size;
 		a_out.cols = s.cols;
 		a_out.rows = s.rows;
-		a_out.portrait = s.portrait;
+		a_out.shape = s.shape;
+		a_out.style = s.style;
 		a_out.known = s.known;
 		a_out.seed = s.seed;
 		a_out.state = s.state;
@@ -886,8 +918,29 @@ namespace Puzzles
 	}
 
 	RE::TESBoundObject* BoxForm() { return g_box; }
-	RE::TESBoundObject* FrameForm(bool a_portrait) { return g_frame[a_portrait ? 1 : 0]; }
-	bool                IsFrameForm(const RE::TESForm* a_base) { return a_base && (a_base == g_frame[0] || a_base == g_frame[1]); }
+	RE::TESBoundObject* FrameForm(int a_index) { return a_index >= 0 && a_index < Frames::kFrameCount ? g_frames[a_index] : nullptr; }
+
+	int FrameIndexOf(const RE::TESForm* a_base)
+	{
+		if (!a_base) {
+			return -1;
+		}
+		for (int i = 0; i < Frames::kFrameCount; ++i) {
+			if (g_frames[i] == a_base) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	bool HearthframeInstalled() { return g_hearthframe; }
+
+	void BoardSize(int a_shape, float& a_w, float& a_h)
+	{
+		const float a = Frames::Aspect(a_shape);
+		a_w = a >= 1.0f ? 1000.0f : 1000.0f * a;
+		a_h = a >= 1.0f ? 1000.0f / a : 1000.0f;
+	}
 
 	void BoxPlaced(int a_slot, RE::TESObjectREFR* a_ref)
 	{
@@ -919,6 +972,9 @@ namespace Puzzles
 			if (old) {
 				g_placed.erase(old->GetFormID());
 			}
+			if (const int fi = FrameIndexOf(a_ref->GetBaseObject()); fi >= 0) {
+				g_slots[a_slot].style = Frames::StyleOf(fi);  // (offered first next time)
+			}
 		}
 		if (old) {
 			DeleteRef(old.get());
@@ -932,7 +988,89 @@ namespace Puzzles
 		}
 	}
 
-	void SaveProgress(int a_slot, std::vector<std::uint8_t> a_state, int a_cols, int a_rows, bool a_portrait)
+	void ChangeFrame(int a_slot, RE::ObjectRefHandle a_frame, int a_style, std::function<void(RE::ObjectRefHandle)> a_done)
+	{
+		SKSE::GetTaskInterface()->AddTask([a_slot, a_frame, a_style, done = std::move(a_done)] {
+			auto old = a_frame.get();
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			const int fi = old ? FrameIndexOf(old->GetBaseObject()) : -1;
+			if (!old || fi < 0 || !player) {
+				return;
+			}
+			const int index = Frames::Index(Frames::ShapeOf(fi), a_style);
+			auto*     base = FrameForm(index);
+			if (!base || index == fi) {
+				if (done) {
+					done(a_frame);
+				}
+				return;
+			}
+			// a new frame where the old one hangs, the same size, the same picture
+			auto handle = RE::TESDataHandler::GetSingleton()->CreateReferenceAtLocation(base, old->GetPosition(), old->GetAngle(), old->GetParentCell(),
+				old->GetWorldspace(), nullptr, nullptr, RE::ObjectRefHandle(), true, true);
+			auto ref = handle.get();
+			if (!ref) {
+				Art::Notify("The frame couldn't be changed here");
+				return;
+			}
+			const auto scale = old->GetReferenceRuntimeData().refScale;
+			if (scale != 100) {
+				ref->GetReferenceRuntimeData().refScale = scale;
+				ref->AddChange(1u << 4);  // CHANGE_REFR_SCALE: kept in the save
+			}
+			{
+				std::lock_guard lk(g_mtx);
+				g_placed.erase(old->GetFormID());
+				g_placed[ref->GetFormID()] = a_slot;
+				g_slots[a_slot].style = Frames::StyleOf(index);
+			}
+			DeleteRef(old.get());
+			View v;
+			if (Get(a_slot, v)) {
+				Art::Show(ref->GetFormID(), v.frameDds, Art::kPictureShape);
+			}
+			if (done) {
+				done(handle);
+			}
+		});
+	}
+
+	void ScaleFrame(RE::ObjectRefHandle a_frame, float a_scale)
+	{
+		SKSE::GetTaskInterface()->AddTask([a_frame, a_scale] {
+			auto ref = a_frame.get();
+			if (!ref) {
+				return;
+			}
+			const float s = std::clamp(a_scale, 0.3f, 3.0f);
+			ref->GetReferenceRuntimeData().refScale = static_cast<std::uint16_t>(std::lround(s * 100.0f));
+			ref->AddChange(1u << 4);
+			if (auto* root = ref->Get3D()) {
+				root->local.scale = s;
+				RE::NiUpdateData ud{};
+				root->Update(ud);
+			}
+		});
+	}
+
+	void NudgeFrame(RE::ObjectRefHandle a_frame, float a_distance)
+	{
+		SKSE::GetTaskInterface()->AddTask([a_frame, a_distance] {
+			auto ref = a_frame.get();
+			if (!ref) {
+				return;
+			}
+			// along its front (local +Y: (sin z, cos z))
+			const float z = ref->GetAngleZ();
+			auto        p = ref->GetPosition();
+			p.x += std::sin(z) * a_distance;
+			p.y += std::cos(z) * a_distance;
+			ref->SetPosition(p);
+			ref->Update3DPosition(true);
+		});
+	}
+
+	void SaveProgress(int a_slot, std::vector<std::uint8_t> a_state, int a_cols, int a_rows, int a_shape)
 	{
 		if (a_slot < 0 || a_slot >= EspIds::kSlots) {
 			return;
@@ -945,7 +1083,7 @@ namespace Puzzles
 		s.state = std::move(a_state);
 		s.cols = a_cols;
 		s.rows = a_rows;
-		s.portrait = a_portrait;
+		s.shape = a_shape;
 		s.known = true;
 	}
 
@@ -1031,7 +1169,7 @@ namespace Puzzles
 	{
 		Place::Save(a_intfc);
 		std::lock_guard lk(g_mtx);
-		if (a_intfc->OpenRecord(kRecordSlots, 1)) {
+		if (a_intfc->OpenRecord(kRecordSlots, 2)) {
 			a_intfc->WriteRecordData(static_cast<std::uint32_t>(g_slots.size()));
 			for (const auto& s : g_slots) {
 				a_intfc->WriteRecordData(static_cast<std::uint8_t>(s.used));
@@ -1041,7 +1179,9 @@ namespace Puzzles
 				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.size));
 				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.cols));
 				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.rows));
-				const std::uint8_t flags = (s.portrait ? 1 : 0) | (s.known ? 2 : 0) | (s.finished ? 4 : 0) | (s.owned ? 8 : 0);
+				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.shape));
+				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.style));
+				const std::uint8_t flags = (s.known ? 2 : 0) | (s.finished ? 4 : 0) | (s.owned ? 8 : 0);
 				a_intfc->WriteRecordData(flags);
 				a_intfc->WriteRecordData(s.seed);
 				a_intfc->WriteRecordData(s.where);
@@ -1072,18 +1212,19 @@ namespace Puzzles
 	{
 		std::uint32_t type = 0, version = 0, length = 0;
 		while (a_intfc->GetNextRecordInfo(type, version, length)) {
-			if (type == kRecordSlots && version == 1) {
+			if (type == kRecordSlots && version == 2) {
 				std::uint32_t n = 0;
 				a_intfc->ReadRecordData(n);
 				std::lock_guard lk(g_mtx);
 				for (std::uint32_t i = 0; i < n; ++i) {
 					Slot          s;
 					std::uint8_t  used = 0, flags = 0;
-					std::int32_t  size = 1, cols = 0, rows = 0;
+					std::int32_t  size = 1, cols = 0, rows = 0, shape = 0, style = -1;
 					std::uint32_t stateLen = 0;
 					RE::FormID    where = 0;
 					if (a_intfc->ReadRecordData(used) != 1 || !ReadString(a_intfc, s.id) || !ReadString(a_intfc, s.picture) || !ReadString(a_intfc, s.title) ||
 						a_intfc->ReadRecordData(size) != 4 || a_intfc->ReadRecordData(cols) != 4 || a_intfc->ReadRecordData(rows) != 4 ||
+						a_intfc->ReadRecordData(shape) != 4 || a_intfc->ReadRecordData(style) != 4 ||
 						a_intfc->ReadRecordData(flags) != 1 || a_intfc->ReadRecordData(s.seed) != 4 || a_intfc->ReadRecordData(where) != 4 ||
 						a_intfc->ReadRecordData(s.madeDay) != 4 || a_intfc->ReadRecordData(stateLen) != 4 || stateLen > (1u << 24)) {
 						spdlog::error("Co-save: the puzzles couldn't be read past {}", i);
@@ -1097,7 +1238,8 @@ namespace Puzzles
 					s.size = std::clamp(size, 0, 3);
 					s.cols = cols;
 					s.rows = rows;
-					s.portrait = (flags & 1) != 0;
+					s.shape = Frames::ClampShape(shape);
+					s.style = style;
 					s.known = (flags & 2) != 0;
 					s.finished = (flags & 4) != 0;
 					s.owned = (flags & 8) != 0;

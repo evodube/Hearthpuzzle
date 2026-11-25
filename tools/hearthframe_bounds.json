@@ -1,0 +1,710 @@
+{
+ "Landscape_RusticDriftwood": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_RusticBlackMarble": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_RusticGreyMarble": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_RusticBirch": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_RusticPaleBirch": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_RusticMossGrey": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_RusticWeatheredOak": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_RusticDarkOak": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_RusticRoughPine": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_RusticGnarledElm": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_PaintedBlueCopperTrim": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_PaintedBlueGoldTrim": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_PaintedOakBlueTrim": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_PaintedBlue": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_PaintedTerracotta": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_PaintedOliveGoldTrim": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_PaintedTaupe": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_PaintedTealCopperTrim": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_PaintedGreenGoldTrim": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_PaintedUmberGreenTrim": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_NobleCarvedEbony": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   2,
+   24
+  ]
+ },
+ "Landscape_NobleCarvedWalnutKnotwork": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   2,
+   24
+  ]
+ },
+ "Landscape_NobleCarvedOak": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   2,
+   24
+  ]
+ },
+ "Landscape_NobleMahogany": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   2,
+   24
+  ]
+ },
+ "Landscape_NobleBlackwoodKnotwork": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   2,
+   24
+  ]
+ },
+ "Landscape_NobleAmberBurl": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   2,
+   24
+  ]
+ },
+ "Landscape_NobleDistressedWalnut": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_NobleGoldenTeak": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Landscape_NobleDarkWalnutKnotwork": {
+  "min": [
+   -36,
+   0,
+   -24
+  ],
+  "max": [
+   36,
+   3,
+   24
+  ]
+ },
+ "Square_RusticDriftwood": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_RusticBlackMarble": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_RusticGreyMarble": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_RusticBirch": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_RusticPaleBirch": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_RusticMossGrey": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_RusticWeatheredOak": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_RusticDarkOak": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_RusticRoughPine": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_RusticGnarledElm": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_DarkWalnut": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_Walnut": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_WalnutBlueInlay": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_BlackGoldInlay": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_BlackenedOak": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_HoneyOak": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_GoldenOak": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_Cherry": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_Rosewood": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Square_Ebony": {
+  "min": [
+   -25,
+   0,
+   -23
+  ],
+  "max": [
+   25,
+   3,
+   23
+  ]
+ },
+ "Portrait_OliveBurl": {
+  "min": [
+   -24,
+   0,
+   -30
+  ],
+  "max": [
+   24,
+   3,
+   30
+  ]
+ },
+ "Portrait_DarkBurl": {
+  "min": [
+   -24,
+   0,
+   -30
+  ],
+  "max": [
+   24,
+   3,
+   30
+  ]
+ },
+ "Portrait_BurlPaleTrim": {
+  "min": [
+   -24,
+   0,
+   -30
+  ],
+  "max": [
+   24,
+   3,
+   30
+  ]
+ },
+ "Portrait_PineBlueTrim": {
+  "min": [
+   -24,
+   0,
+   -30
+  ],
+  "max": [
+   24,
+   3,
+   30
+  ]
+ },
+ "Portrait_Pine": {
+  "min": [
+   -24,
+   0,
+   -30
+  ],
+  "max": [
+   24,
+   3,
+   30
+  ]
+ },
+ "Portrait_KnottyPine": {
+  "min": [
+   -24,
+   0,
+   -30
+  ],
+  "max": [
+   24,
+   3,
+   30
+  ]
+ },
+ "Portrait_RedCedar": {
+  "min": [
+   -24,
+   0,
+   -30
+  ],
+  "max": [
+   24,
+   3,
+   30
+  ]
+ },
+ "Portrait_SmokedOak": {
+  "min": [
+   -24,
+   0,
+   -30
+  ],
+  "max": [
+   24,
+   3,
+   30
+  ]
+ },
+ "Portrait_Mahogany": {
+  "min": [
+   -24,
+   0,
+   -30
+  ],
+  "max": [
+   24,
+   3,
+   30
+  ]
+ },
+ "Portrait_BlackWalnut": {
+  "min": [
+   -24,
+   0,
+   -30
+  ],
+  "max": [
+   24,
+   3,
+   30
+  ]
+ }
+}

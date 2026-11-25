@@ -4,6 +4,8 @@
 
 #include "Art.h"
 #include "Config.h"
+#include "Dds.h"
+#include "Frames.h"
 #include "Overlay.h"
 #include "Pictures.h"
 #include "Place.h"
@@ -45,7 +47,18 @@ namespace Table
 		std::string               g_error;
 		std::vector<std::uint8_t> g_pixels;  // waiting to be made a texture (render thread)
 		int                       g_pw = 0, g_ph = 0;
-		bool                      g_portrait = false;
+		int                       g_shape = 0;  // the frame shape the picture is cut to
+
+		// the frame menu: Hearthframe's pictures of the frames (its FramePreviews), for changing the frame
+		struct Preview
+		{
+			std::vector<std::uint8_t> px;
+			int                       w = 0, h = 0;
+			void*                     tex = nullptr;
+		};
+		std::map<int, Preview> g_previews;  // frame index -> picture
+		int                    g_frameIndex = -1;  // the frame it hangs in now
+		bool                   g_choosing = false;  // the frame list open
 		void*                     g_tex = nullptr;
 		std::vector<void*>        g_trash;  // textures to free on the render thread
 		jig::Puzzle               g_puzzle;
@@ -141,7 +154,8 @@ namespace Table
 			int                       slot = -1;
 			std::vector<std::uint8_t> state;
 			int                       cols = 0, rows = 0;
-			bool                      portrait = false, keep = false;
+			int                       shape = 0;
+			bool                      keep = false;
 			{
 				std::lock_guard lk(g_mtx);
 				if (!g_open) {
@@ -151,7 +165,7 @@ namespace Table
 					state = g_puzzle.SaveState();
 					cols = g_puzzle.Cols();
 					rows = g_puzzle.Rows();
-					portrait = g_portrait;
+					shape = g_shape;
 					keep = true;
 				}
 				slot = g_slot;
@@ -163,12 +177,19 @@ namespace Table
 					g_trash.push_back(g_tex);
 					g_tex = nullptr;
 				}
+				for (auto& [i, p] : g_previews) {
+					if (p.tex) {
+						g_trash.push_back(p.tex);
+					}
+				}
+				g_previews.clear();
+				g_choosing = false;
 				g_drag = -1;
 				g_panning = false;
 				++g_token;
 			}
 			if (keep) {
-				Puzzles::SaveProgress(slot, std::move(state), cols, rows, portrait);
+				Puzzles::SaveProgress(slot, std::move(state), cols, rows, shape);
 			}
 			Overlay::SetOpen(false);
 			if (a_hide) {
@@ -196,14 +217,15 @@ namespace Table
 			std::thread([a_token, v = std::move(a_v), a_frame] {
 				Pictures::Loaded pic;
 				std::string      err;
-				const bool       ok = Pictures::Load(v.picture, a_frame ? 1024 : Config::Get().pictureSize, pic, err);
+				const bool       ok = Pictures::Load(v.picture, a_frame ? 1024 : Config::Get().pictureSize, v.known ? v.shape : -1, pic, err);
 				jig::Puzzle      pz;
 				bool             started = false;
 				if (ok && !a_frame) {
-					const float bw = pic.portrait ? 750.0f : 1000.0f, bh = pic.portrait ? 1000.0f : 750.0f;
+					float bw = 1000.0f, bh = 1000.0f;
+					Puzzles::BoardSize(pic.shape, bw, bh);
 					int         cols = v.cols, rows = v.rows;
 					// (a picture changed shape since: the cut follows the picture)
-					if (cols <= 0 || rows <= 0 || v.portrait != pic.portrait) {
+					if (cols <= 0 || rows <= 0 || !v.known || v.shape != pic.shape) {
 						jig::GridFor(Config::Get().pieces[std::clamp(v.size, 0, 3)], bw / bh, cols, rows);
 					}
 					pz.Cut(cols, rows, bw, bh, v.seed);
@@ -212,10 +234,32 @@ namespace Table
 						pz.Scatter(v.seed);
 					}
 				}
+				// the frame menu: Hearthframe's pictures of the frames of this shape
+				std::map<int, Preview> previews;
+				if (a_frame) {
+					std::error_code ec;
+					const auto      dir = std::filesystem::absolute(std::filesystem::path(L"Data\\SKSE\\Plugins\\Hearthframe\\FramePreviews"), ec);
+					const auto&     sh = Frames::kShapes[Frames::ClampShape(v.shape)];
+					for (int i = sh.first; i < sh.first + sh.count; ++i) {
+						int         w = 0, h = 0;
+						bool        nf = false;
+						std::string e2;
+						auto*       px = Dds::DecodePicture(dir / (std::string(Frames::kStems[i]) + ".png"), w, h, e2, nf);
+						if (px) {
+							Preview pv;
+							pv.w = w;
+							pv.h = h;
+							pv.px.assign(px, px + static_cast<std::size_t>(w) * h * 4);
+							Dds::FreePixels(px);
+							previews[i] = std::move(pv);
+						}
+					}
+				}
 				std::lock_guard lk(g_mtx);
 				if (a_token != g_token || !g_open) {
 					return;  // (closed meanwhile)
 				}
+				g_previews = std::move(previews);
 				if (!ok) {
 					g_error = fmt::format("The picture for this puzzle couldn't be read:\n{}\n({})", v.picture, err);
 					spdlog::error("Table: {} {}", v.picture, err);
@@ -224,7 +268,7 @@ namespace Table
 				g_pixels = std::move(pic.rgba);
 				g_pw = pic.w;
 				g_ph = pic.h;
-				g_portrait = pic.portrait;
+				g_shape = pic.shape;
 				if (!a_frame) {
 					g_puzzle = std::move(pz);
 					g_started = started;
@@ -265,8 +309,11 @@ namespace Table
 				g_closing = false;
 				token = ++g_token;
 				g_frameScale = 1.0f;
+				g_frameIndex = -1;
+				g_choosing = false;
 				if (auto ref = a_ref.get()) {
 					g_frameScale = ref->GetReferenceRuntimeData().refScale / 100.0f;
+					g_frameIndex = Puzzles::FrameIndexOf(ref->GetBaseObject());
 				}
 			}
 			Overlay::SetOpen(true);
@@ -478,14 +525,15 @@ namespace Table
 				return;
 			}
 			const auto& io = ImGui::GetIO();
-			const float w = io.DisplaySize.x * (g_portrait ? 0.10f : 0.15f);
-			const float h = w * (g_portrait ? 4.0f / 3.0f : 0.75f);
+			const float aspect = Frames::Aspect(g_shape);
+			const float h = io.DisplaySize.y * 0.16f;
+			const float w = (std::min)(io.DisplaySize.x * 0.16f, h * aspect);
 			ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 14.0f, io.DisplaySize.y - 14.0f), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
 			ImGui::SetNextWindowBgAlpha(0.9f);
 			ImGui::Begin("##lid", nullptr,
 				ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
 					ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-			ImGui::Image(TexId(g_tex), ImVec2(w, h));
+			ImGui::Image(TexId(g_tex), ImVec2(w, w / aspect));
 			ImGui::End();
 		}
 
@@ -618,12 +666,22 @@ namespace Table
 			PlayInput();
 		}
 
+		// A framed puzzle on a wall, as Hearthframe's frame menu: change the frame, its size, how far off the wall, move it,
+		// take it down
 		void DrawFrameMenu()
 		{
 			const auto& io = ImGui::GetIO();
 			ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(8, 6, 4, 110));
+			// the pictures of the frames, made textures here
+			for (auto& [i, p] : g_previews) {
+				if (!p.tex && !p.px.empty()) {
+					p.tex = Overlay::CreatePictureTexture(p.w, p.h, p.px.data());
+					p.px.clear();
+					p.px.shrink_to_fit();
+				}
+			}
 			ImGui::SetNextWindowPos(io.DisplaySize * 0.5f, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-			ImGui::SetNextWindowBgAlpha(0.9f);
+			ImGui::SetNextWindowBgAlpha(0.92f);
 			ImGui::Begin("##frame", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
 			if (g_fontTitle) {
 				ImGui::PushFont(g_fontTitle);
@@ -632,25 +690,107 @@ namespace Table
 			if (g_fontTitle) {
 				ImGui::PopFont();
 			}
-			if (g_tex) {
-				const float w = io.DisplaySize.x * (g_portrait ? 0.18f : 0.3f);
-				ImGui::Image(TexId(g_tex), ImVec2(w, w * (g_portrait ? 4.0f / 3.0f : 0.75f)));
-			} else if (!g_error.empty()) {
-				ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.5f, 1.0f), "%s", g_error.c_str());
+			const int   slot = g_slot;
+			const auto  ref = g_ref;
+			const int   shape = g_frameIndex >= 0 ? Frames::ShapeOf(g_frameIndex) : g_shape;
+			const auto& sh = Frames::kShapes[shape];
+			if (g_frameIndex >= 0) {
+				ImGui::TextDisabled("In a %s frame (%s)", Frames::kStyleNames[g_frameIndex], sh.name);
 			}
-			const int  slot = g_slot;
-			const auto ref = g_ref;
-			const float scale = g_frameScale;
-			if (ImGui::Button("Take it down")) {
-				RequestClose([slot, ref] { Puzzles::TakeDown(slot, ref); });
-			}
-			ImGui::SameLine();
-			if (ImGui::Button("Move it")) {
-				RequestClose([slot, ref, scale] { Place::BeginFrame(slot, ref, scale); });
-			}
-			ImGui::SameLine();
-			if (ImGui::Button("Close (Esc)")) {
-				RequestClose();
+			if (!g_choosing) {
+				if (g_tex) {
+					const float h = io.DisplaySize.y * 0.32f;
+					const float w = (std::min)(io.DisplaySize.x * 0.32f, h * Frames::Aspect(shape));
+					ImGui::Image(TexId(g_tex), ImVec2(w, w / Frames::Aspect(shape)));
+				} else if (!g_error.empty()) {
+					ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.5f, 1.0f), "%s", g_error.c_str());
+				}
+				if (ImGui::Button("Change frame")) {
+					g_choosing = true;
+				}
+				ImGui::SameLine();
+				ImGui::TextDisabled("Size %.0f%%", g_frameScale * 100.0f);
+				ImGui::SameLine();
+				if (ImGui::Button(" - ##size")) {
+					g_frameScale = std::clamp(std::round((g_frameScale - 0.1f) * 10.0f) / 10.0f, 0.3f, 3.0f);
+					Puzzles::ScaleFrame(ref, g_frameScale);
+				}
+				ImGui::SameLine();
+				if (ImGui::Button(" + ##size")) {
+					g_frameScale = std::clamp(std::round((g_frameScale + 0.1f) * 10.0f) / 10.0f, 0.3f, 3.0f);
+					Puzzles::ScaleFrame(ref, g_frameScale);
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Closer")) {
+					Puzzles::NudgeFrame(ref, -0.25f);
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Further")) {
+					Puzzles::NudgeFrame(ref, 0.25f);
+				}
+				const float scale = g_frameScale;
+				if (ImGui::Button("Move")) {
+					RequestClose([slot, ref, scale] { Place::BeginFrame(slot, ref, scale); });
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Take down")) {
+					RequestClose([slot, ref] { Puzzles::TakeDown(slot, ref); });
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Close (Esc)")) {
+					RequestClose();
+				}
+			} else {
+				// the frames of this shape, Hearthframe's pictures of them
+				ImGui::TextUnformatted("Choose a frame:");
+				const float cardW = io.DisplaySize.x * (shape == 0 ? 0.085f : 0.065f);
+				const int   perRow = shape == 0 ? 6 : 7;
+				ImGui::BeginChild("##frames", ImVec2(cardW * perRow + ImGui::GetStyle().ItemSpacing.x * (perRow + 1), io.DisplaySize.y * 0.5f), false);
+				for (int k = 0; k < sh.count; ++k) {
+					const int i = sh.first + k;
+					if (k % perRow != 0) {
+						ImGui::SameLine();
+					}
+					ImGui::BeginGroup();
+					ImGui::PushID(i);
+					const bool current = i == g_frameIndex;
+					const auto it = g_previews.find(i);
+					bool       clicked = false;
+					if (it != g_previews.end() && it->second.tex) {
+						const float ph = cardW * it->second.h / (std::max)(1, it->second.w);
+						if (current) {
+							ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.49f, 0.28f, 1.0f));
+						}
+						clicked = ImGui::ImageButton("##pv", TexId(it->second.tex), ImVec2(cardW, ph));
+						if (current) {
+							ImGui::PopStyleColor();
+						}
+					} else {
+						clicked = ImGui::Button(current ? "(this one)" : "(no picture)", ImVec2(cardW, cardW * 0.7f));
+					}
+					ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + cardW);
+					ImGui::TextDisabled("%s", Frames::kStyleNames[i]);
+					ImGui::PopTextWrapPos();
+					ImGui::PopID();
+					ImGui::EndGroup();
+					if (clicked && !current) {
+						const int style = k;
+						Puzzles::ChangeFrame(slot, ref, style, [](RE::ObjectRefHandle a_new) {
+							std::lock_guard lk(g_mtx);
+							if (g_open && g_mode == Mode::Frame) {
+								g_ref = a_new;
+								if (auto r = a_new.get()) {
+									g_frameIndex = Puzzles::FrameIndexOf(r->GetBaseObject());
+								}
+							}
+						});
+						g_choosing = false;
+					}
+				}
+				ImGui::EndChild();
+				if (ImGui::Button("Back")) {
+					g_choosing = false;
+				}
 			}
 			ImGui::End();
 		}

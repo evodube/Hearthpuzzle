@@ -4,6 +4,7 @@
 
 #include "Art.h"
 #include "Dds.h"
+#include "Frames.h"
 
 namespace fs = std::filesystem;
 
@@ -76,7 +77,33 @@ namespace Pictures
 		return out;
 	}
 
-	bool Load(const std::string& a_file, int a_long, Loaded& a_out, std::string& a_error)
+	int AutoShape(int a_w, int a_h)
+	{
+		if (a_w <= 0 || a_h <= 0) {
+			return 0;
+		}
+		const double a = static_cast<double>(a_w) / a_h;
+		int          best = 0;
+		double       bestErr = 1e9;
+		for (int i = 0; i < Frames::kShapeCount; ++i) {
+			const double err = std::fabs(std::log(a / Frames::Aspect(i)));
+			if (err < bestErr) {
+				bestErr = err;
+				best = i;
+			}
+		}
+		return best;
+	}
+
+	std::pair<int, int> SizeFor(int a_shape, int a_long)
+	{
+		const auto& s = Frames::kShapes[Frames::ClampShape(a_shape)];
+		const float scale = static_cast<float>(a_long) / (std::max)(s.canvasW, s.canvasH);
+		auto        snap = [](float v) { return (std::max)(4, static_cast<int>(std::lround(v / 4.0f)) * 4); };
+		return { snap(s.canvasW * scale), snap(s.canvasH * scale) };
+	}
+
+	bool Load(const std::string& a_file, int a_long, int a_shape, Loaded& a_out, std::string& a_error)
 	{
 		int   w = 0, h = 0;
 		bool  notFound = false;
@@ -84,11 +111,10 @@ namespace Pictures
 		if (!px) {
 			return false;
 		}
-		a_out.portrait = h > w;
-		const int longSide = (std::max)(256, a_long);
-		const int shortSide = longSide * 3 / 4;
-		a_out.w = a_out.portrait ? shortSide : longSide;
-		a_out.h = a_out.portrait ? longSide : shortSide;
+		a_out.shape = a_shape >= 0 ? Frames::ClampShape(a_shape) : AutoShape(w, h);
+		const auto [tw, th] = SizeFor(a_out.shape, (std::max)(256, a_long));
+		a_out.w = tw;
+		a_out.h = th;
 		const bool ok = Dds::FitPixels(px, w, h, a_out.w, a_out.h, a_out.rgba);
 		Dds::FreePixels(px);
 		if (!ok) {

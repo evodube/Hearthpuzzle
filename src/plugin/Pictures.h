@@ -3,8 +3,8 @@
 #pragma once
 
 // The pictures puzzles are made from: Data\SKSE\Plugins\Hearthpuzzle\Images (your own: png, jpg) and its
-// Screenshots folder (the screenshot key). A puzzle's picture is centre-cropped to 4:3, lying or standing as the
-// picture is.
+// Screenshots folder (the screenshot key). A puzzle's picture is centre-cropped to the shape of the Hearthframe frame
+// it'll hang in: Landscape, Square or Portrait, whichever the picture is closest to.
 namespace Pictures
 {
 	std::filesystem::path Folder();
@@ -20,12 +20,18 @@ namespace Pictures
 	std::string TitleOf(const std::filesystem::path& a_file);
 	std::filesystem::path PathOf(const std::string& a_file);  // the full path of an Entry's file
 
+	// The frame shape (Frames::kShapes) closest to a picture of a_w x a_h
+	int AutoShape(int a_w, int a_h);
+	// A shape's picture in pixels, its long side a_long (both multiples of 4)
+	std::pair<int, int> SizeFor(int a_shape, int a_long);
+
 	struct Loaded
 	{
-		int                       w = 0, h = 0;  // 4:3 or 3:4
-		bool                      portrait = false;
+		int                       w = 0, h = 0;
+		int                       shape = 0;
 		std::vector<std::uint8_t> rgba;
 	};
-	// Decodes and crops a picture, its long side a_long pixels. Any thread (it's slow: a worker thread).
-	bool Load(const std::string& a_file, int a_long, Loaded& a_out, std::string& a_error);
+	// Decodes and crops a picture to a frame shape (a_shape < 0: the one it's closest to), its long side a_long
+	// pixels. Any thread (it's slow: a worker thread).
+	bool Load(const std::string& a_file, int a_long, int a_shape, Loaded& a_out, std::string& a_error);
 }
