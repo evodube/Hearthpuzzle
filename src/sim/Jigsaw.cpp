@@ -443,38 +443,109 @@ namespace jig
 		return joins;
 	}
 
+	// The loose edge pieces in rows under the board (then over it), shuffled. A loose piece already where one's going
+	// swaps into the place that edge piece came from (or, if that's in the rows too, the nearest free gap), so nothing
+	// ends up on top of anything. Joined groups stay where they are.
 	void Puzzle::GatherEdges()
 	{
 		const float big = (std::max)(cellW_, cellH_);
 		const float spacing = big * 1.25f;
-		std::vector<int> singles;
+		auto        centre = [&](int a_g) {
+            const auto& p = pieces_[groups_[a_g].pieces[0]];
+            return Add(Add(groups_[a_g].pos, p.home), V2{ cellW_ * 0.5f, cellH_ * 0.5f });
+		};
+		auto near = [&](V2 a, V2 b) { return std::fabs(a.x - b.x) < cellW_ * 1.12f && std::fabs(a.y - b.y) < cellH_ * 1.12f; };
+		auto put = [&](int a_g, V2 a_centre) {
+			const auto& p = pieces_[groups_[a_g].pieces[0]];
+			groups_[a_g].pos = Sub(V2{ a_centre.x - cellW_ * 0.5f, a_centre.y - cellH_ * 0.5f }, p.home);
+			groups_[a_g].z = ++topZ_;
+		};
+		std::vector<int> edges;
 		for (std::size_t g = 0; g < groups_.size(); ++g) {
 			if (groups_[g].alive && groups_[g].pieces.size() == 1 && pieces_[groups_[g].pieces[0]].edge) {
-				singles.push_back(static_cast<int>(g));
+				edges.push_back(static_cast<int>(g));
 			}
 		}
 		// shuffled (as cut they'd come out in order, the border all but laid out for you): a fresh order each time
 		Rng rng(static_cast<std::uint64_t>(seed_) * 31u + static_cast<std::uint64_t>(topZ_) + 0xED6Eu);
-		for (int i = static_cast<int>(singles.size()) - 1; i > 0; --i) {
-			std::swap(singles[i], singles[rng.Below(i + 1)]);
+		for (int i = static_cast<int>(edges.size()) - 1; i > 0; --i) {
+			std::swap(edges[i], edges[rng.Below(i + 1)]);
 		}
-		// in rows under the board, then over it
-		float x = tmin_.x + spacing * 0.5f;
-		float y = boardH_ + 0.4f * big + spacing * 0.5f;
-		bool  above = false;
-		for (const int g : singles) {
-			if (x > tmax_.x - spacing * 0.5f) {
-				x = tmin_.x + spacing * 0.5f;
-				y += above ? -spacing : spacing;
-				if (!above && y > tmax_.y - spacing * 0.5f) {
-					above = true;
-					y = -0.4f * big - spacing * 0.5f;
+		// the spots, in rows under the board, then over it
+		std::vector<V2> spots;
+		{
+			float x = tmin_.x + spacing * 0.5f;
+			float y = boardH_ + 0.4f * big + spacing * 0.5f;
+			bool  above = false;
+			for (std::size_t k = 0; k < edges.size(); ++k) {
+				if (x > tmax_.x - spacing * 0.5f) {
+					x = tmin_.x + spacing * 0.5f;
+					y += above ? -spacing : spacing;
+					if (!above && y > tmax_.y - spacing * 0.5f) {
+						above = true;
+						y = -0.4f * big - spacing * 0.5f;
+					}
+				}
+				spots.push_back({ x, y });
+				x += spacing;
+			}
+		}
+		auto onSpot = [&](V2 a_c) { return std::any_of(spots.begin(), spots.end(), [&](V2 t) { return near(a_c, t); }); };
+		// what's in the way (loose pieces that aren't edges), and the places the edge pieces leave that aren't in the rows
+		std::vector<int> inWay;
+		std::vector<V2>  holes;
+		for (std::size_t g = 0; g < groups_.size(); ++g) {
+			const bool edge = std::find(edges.begin(), edges.end(), static_cast<int>(g)) != edges.end();
+			if (groups_[g].alive && groups_[g].pieces.size() == 1 && !edge && onSpot(centre(static_cast<int>(g)))) {
+				inWay.push_back(static_cast<int>(g));
+			}
+		}
+		for (const int g : edges) {
+			if (const V2 c = centre(g); !onSpot(c)) {
+				holes.push_back(c);
+			}
+		}
+		for (std::size_t k = 0; k < edges.size(); ++k) {
+			put(edges[k], spots[k]);
+		}
+		std::vector<char> moved(groups_.size(), 0);
+		for (const int g : inWay) {
+			V2 to{};
+			if (!holes.empty()) {
+				to = holes.front();
+				holes.erase(holes.begin());
+			} else {
+				// the nearest gap on the table clear of the board and of everything else
+				std::vector<V2> busy(spots);
+				for (std::size_t h = 0; h < groups_.size(); ++h) {
+					const bool waiting = !moved[h] && std::find(inWay.begin(), inWay.end(), static_cast<int>(h)) != inWay.end();
+					if (groups_[h].alive && !waiting) {
+						for (const int i : groups_[h].pieces) {
+							busy.push_back(Add(Add(groups_[h].pos, pieces_[i].home), V2{ cellW_ * 0.5f, cellH_ * 0.5f }));
+						}
+					}
+				}
+				const V2    here = centre(g);
+				const float step = big * 1.3f, margin = 0.35f * big;
+				float       best = 1e30f;
+				to = here;
+				for (float y = tmin_.y + step * 0.5f; y < tmax_.y - step * 0.25f; y += step) {
+					for (float x = tmin_.x + step * 0.5f; x < tmax_.x - step * 0.25f; x += step) {
+						const bool overBoard = x > -margin - step * 0.5f && x < boardW_ + margin + step * 0.5f && y > -margin - step * 0.5f && y < boardH_ + margin + step * 0.5f;
+						const V2   q{ x, y };
+						if (overBoard || std::any_of(busy.begin(), busy.end(), [&](V2 b) { return near(q, b); })) {
+							continue;
+						}
+						const float d = (x - here.x) * (x - here.x) + (y - here.y) * (y - here.y);
+						if (d < best) {
+							best = d;
+							to = q;
+						}
+					}
 				}
 			}
-			const auto& p = pieces_[groups_[g].pieces[0]];
-			groups_[g].pos = Sub(V2{ x - cellW_ * 0.5f, y - cellH_ * 0.5f }, p.home);
-			groups_[g].z = ++topZ_;
-			x += spacing;
+			put(g, to);
+			moved[g] = 1;
 		}
 	}
 

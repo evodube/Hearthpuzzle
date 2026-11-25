@@ -162,6 +162,25 @@ namespace
 			}
 			CHECK(next * 3 < static_cast<int>(laid.size()));
 		}
+		{
+			// and nothing loose left lying on top of an edge piece: what was in the way moved aside
+			int over = 0;
+			const auto& gs = pz.Groups();
+			for (std::size_t a = 0; a < gs.size(); ++a) {
+				if (!gs[a].alive || gs[a].pieces.size() != 1 || !pz.Pieces()[gs[a].pieces[0]].edge) {
+					continue;
+				}
+				const auto oa = pz.PieceOrigin(gs[a].pieces[0]);
+				for (std::size_t b = 0; b < gs.size(); ++b) {
+					if (b == a || !gs[b].alive || gs[b].pieces.size() != 1) {
+						continue;
+					}
+					const auto ob = pz.PieceOrigin(gs[b].pieces[0]);
+					over += std::fabs(oa.x - ob.x) < pz.CellW() * 0.9f && std::fabs(oa.y - ob.y) < pz.CellH() * 0.9f ? 1 : 0;
+				}
+			}
+			CHECK(over == 0);
+		}
 		// solve it: each group moved onto the board, near enough, and dropped
 		for (int guard = 0; guard < 4 && !pz.Complete(); ++guard) {
 			for (int g : pz.DrawOrder()) {
