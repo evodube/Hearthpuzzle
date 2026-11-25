@@ -24,7 +24,7 @@ namespace Table
 	namespace
 	{
 		constexpr const char* kMenuName = "HearthpuzzleTable";
-		constexpr int kEsc = 0x01, kTab = 0x0F, kSpace = 0x39, kE = 0x12, kF = 0x21, kL = 0x26, kEnter = 0x1C, kLeft = 0xCB, kRight = 0xCD,
+		constexpr int kEsc = 0x01, kSpace = 0x39, kE = 0x12, kF = 0x21, kL = 0x26, kEnter = 0x1C, kLeft = 0xCB, kRight = 0xCD,
 		              kMinus = 0x0C, kEquals = 0x0D, kNumMinus = 0x4A, kNumPlus = 0x4E;
 
 		enum class Mode
@@ -1073,7 +1073,6 @@ namespace Table
 					const auto pos = g_puzzle.Groups()[g_drag].pos;
 					g_grab = { mouse.x - pos.x, mouse.y - pos.y };
 					g_started = true;
-					Overlay::PlaySoundFile("pick");
 				}
 			}
 			if (g_drag >= 0) {
@@ -1644,7 +1643,7 @@ namespace Table
 			}
 		}
 		for (const int k : Overlay::TakeKeys()) {
-			if (k == kEsc || k == kTab) {
+			if (k == kEsc) {  // (Esc only: Tab is the game's, and too easy to hit)
 				RequestClose();
 			} else if (g_mode == Mode::Puzzle && g_ready) {
 				if (g_complete) {

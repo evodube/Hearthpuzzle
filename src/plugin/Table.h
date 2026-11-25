@@ -4,7 +4,7 @@
 
 // The puzzle table: opening a box set down in the world pauses the game, blurs it, and lays the pieces out on a table
 // (as SkyrimYacht's dice table does). Drag pieces with the left mouse button: near their neighbours they snap
-// together, and a group moves as one. The right mouse button moves the table, the wheel zooms. Esc or Tab puts the
+// together, and a group moves as one. The right mouse button moves the table, the wheel zooms. Esc puts the
 // puzzle away as it is (it's kept with your save); finished, it's framed.
 // A framed puzzle on a wall opens a small window instead: take it down, or move it.
 namespace Table
