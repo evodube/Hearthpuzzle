@@ -78,7 +78,7 @@ namespace Frames
 		"Black Walnut",
 	};
 
-	// Hearthframe's file names: meshes\Hearthframe\<stem>.nif, SKSE\Plugins\Hearthframe\FramePreviews\<stem>.png
+	// file names: meshes\Hearthpuzzle\Frames\<stem>.nif, SKSE\Plugins\Hearthpuzzle\FramePreviews\<stem>.png
 	inline constexpr const char* kStems[kFrameCount] = {
 		"Landscape_RusticDriftwood",
 		"Landscape_RusticBlackMarble",

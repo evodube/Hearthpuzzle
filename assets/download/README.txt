@@ -3,8 +3,8 @@ Hearthpuzzle 0.1.0
 
 Jigsaw puzzles in Skyrim, made from your own pictures and from screenshots you take in the game.
 
-Requirements: SKSE64 and Address Library for SKSE Plugins for your game version (1.5.97 and 1.6), and Hearthframe
-(finished puzzles hang in its frames). The plugin is ESL-flagged.
+Requirements: SKSE64 and Address Library for SKSE Plugins for your game version (1.5.97 and 1.6). The plugin is
+ESL-flagged. Finished puzzles hang in Hearthframe's 59 frames, which come with Hearthpuzzle: Hearthframe isn't needed.
 
 Pictures: put png or jpg files in Data\SKSE\Plugins\Hearthpuzzle\Images. Press F11 in the game to take a
 screenshot (without the HUD) for a puzzle; it's named after where you are.
@@ -32,4 +32,4 @@ Playing:
 Settings: Data\SKSE\Plugins\Hearthpuzzle.ini. Log: Documents\My Games\Skyrim Special Edition\SKSE\Hearthpuzzle.log
 
 Source and license (GPL-3.0): https://github.com/evodube/Hearthpuzzle
-Fonts (OFL): Barlow Condensed, Fondamento.
+Fonts (OFL): Barlow Condensed, Fondamento. Frame meshes and textures: Artisanix, by way of Hearthframe (CREDITS.txt).

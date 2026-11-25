@@ -156,13 +156,15 @@ jobs:
         run: |
           $out = "package"
           $p = "$out/Data/SKSE/Plugins/Hearthpuzzle"
-          New-Item -ItemType Directory -Force -Path "$p/Fonts", "$p/Sounds", "$p/Images/Screenshots" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$p/Fonts", "$p/Sounds", "$p/Images/Screenshots", "$p/FramePreviews" | Out-Null
           Copy-Item build/Release/Hearthpuzzle.dll "$out/Data/SKSE/Plugins/"
           Copy-Item Hearthpuzzle.ini "$out/Data/SKSE/Plugins/"
           Copy-Item Hearthpuzzle.esp "$out/Data/"
           Copy-Item -Recurse Data/meshes, Data/textures "$out/Data/"
           Copy-Item assets/fonts/* "$p/Fonts/"
           Copy-Item assets/sounds/* "$p/Sounds/"
+          Copy-Item assets/frame-previews/* "$p/FramePreviews/"
+          Copy-Item CREDITS.txt "$p/"
           Copy-Item "assets/download/Put your pictures here.txt" "$p/Images/"
           Copy-Item LICENSE.txt "$p/"
           Copy-Item assets/download/README.txt "$p/"

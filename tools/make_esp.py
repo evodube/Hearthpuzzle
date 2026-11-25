@@ -5,8 +5,8 @@
 
 Records (local form IDs; the DLL finds them by these numbers in Hearthpuzzle.esp):
   ACTI 0x800       the puzzle box set down in the world ("Open": the table opens)
-  ACTI 0xA00 + i   a finished puzzle hung in Hearthframe's frame i (59, tools/frames.py; "Examine"). The meshes are
-                   Hearthframe's: it must be installed. (0x801 / 0x802 were Hearthpuzzle's own frames: not to be reused.)
+  ACTI 0xA00 + i   a finished puzzle hung in frame i (59: Hearthframe's frames, copied in by tools/import_frames.py;
+                   "Examine"). (0x801 / 0x802 were Hearthpuzzle's first frames: not to be reused.)
   BOOK 0x900 + i   puzzle slot i (64): one puzzle each, its picture and size given by the DLL (the name is set at
                    load). "Reading" it in the inventory starts setting it down (or hanging it, once it's framed).
 
@@ -59,7 +59,7 @@ def main():
     acti += record("ACTI", OWN | ID_BOX, sub("EDID", zstr("HP_Box")) + obnd("Box") + sub("FULL", zstr("Jigsaw Puzzle")) + model("Box") +
                    sub("RNAM", zstr("Open")))
     count += 1
-    # the finished puzzle, hung in one of Hearthframe's frames (its mesh)
+    # the finished puzzle, hung in one of the frames (Hearthframe's, copied in: Data/meshes/Hearthpuzzle/Frames)
     hfb = json.load(open(os.path.join(ROOT, "tools", "hearthframe_bounds.json")))
     for i, (shape, style) in enumerate(hf.FRAMES):
         st = hf.stem(shape, style)
@@ -67,7 +67,7 @@ def main():
         acti += record("ACTI", OWN | (ID_FRAME_FIRST + i),
                        sub("EDID", zstr("HP_Frame_" + st)) +
                        sub("OBND", struct.pack("<6h", *[int(math.floor(v)) for v in b["min"]], *[int(math.ceil(v)) for v in b["max"]])) +
-                       sub("FULL", zstr("Framed Puzzle")) + sub("MODL", zstr(f"Hearthframe\\{st}.nif")) + sub("RNAM", zstr("Examine")))
+                       sub("FULL", zstr("Framed Puzzle")) + sub("MODL", zstr(f"Hearthpuzzle\\Frames\\{st}.nif")) + sub("RNAM", zstr("Examine")))
         count += 1
 
     books = b""
@@ -95,7 +95,7 @@ def main():
          "namespace EspIds", "{",
          f'\tinline constexpr const char* kPlugin = "{PLUGIN}";',
          f"\tinline constexpr RE::FormID  kBox = 0x{ID_BOX:X};          // ACTI: a box set down",
-         f"\tinline constexpr RE::FormID  kFrameFirst = 0x{ID_FRAME_FIRST:X};  // ACTI: framed, one per Hearthframe frame (Frames.h)",
+         f"\tinline constexpr RE::FormID  kFrameFirst = 0x{ID_FRAME_FIRST:X};  // ACTI: framed, one per frame (Frames.h)",
          f"\tinline constexpr RE::FormID  kSlotFirst = 0x{ID_SLOT_FIRST:X};  // BOOK, one per puzzle",
          f"\tinline constexpr int         kSlots = {SLOTS};",
          "}", ""]
@@ -117,7 +117,7 @@ def main():
         F.append(f'\t\t{{ "{name}", {w}f, {h}f, {shapes_first[name]}, {sum(1 for s_, _ in hf.FRAMES if s_ == name)} }},')
     F += ["\t};", "", "\tinline constexpr const char* kStyleNames[kFrameCount] = {"]
     F += [f'\t\t"{style}",' for _, style in hf.FRAMES]
-    F += ["\t};", "", "\t// Hearthframe's file names: meshes\\Hearthframe\\<stem>.nif, SKSE\\Plugins\\Hearthframe\\FramePreviews\\<stem>.png",
+    F += ["\t};", "", "\t// file names: meshes\\Hearthpuzzle\\Frames\\<stem>.nif, SKSE\\Plugins\\Hearthpuzzle\\FramePreviews\\<stem>.png",
           "\tinline constexpr const char* kStems[kFrameCount] = {"]
     F += [f'\t\t"{hf.stem(sh, st)}",' for sh, st in hf.FRAMES]
     F += ["\t};", "",

@@ -7,7 +7,7 @@ namespace EspIds
 {
 	inline constexpr const char* kPlugin = "Hearthpuzzle.esp";
 	inline constexpr RE::FormID  kBox = 0x800;          // ACTI: a box set down
-	inline constexpr RE::FormID  kFrameFirst = 0xA00;  // ACTI: framed, one per Hearthframe frame (Frames.h)
+	inline constexpr RE::FormID  kFrameFirst = 0xA00;  // ACTI: framed, one per frame (Frames.h)
 	inline constexpr RE::FormID  kSlotFirst = 0x900;  // BOOK, one per puzzle
 	inline constexpr int         kSlots = 64;
 }

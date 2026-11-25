@@ -49,7 +49,7 @@ namespace Table
 		int                       g_pw = 0, g_ph = 0;
 		int                       g_shape = 0;  // the frame shape the picture is cut to
 
-		// the frame menu: Hearthframe's pictures of the frames (its FramePreviews), for changing the frame
+		// the frame menu: pictures of the frames (Hearthframe's FramePreviews, copied in), for changing the frame
 		struct Preview
 		{
 			std::vector<std::uint8_t> px;
@@ -234,11 +234,11 @@ namespace Table
 						pz.Scatter(v.seed);
 					}
 				}
-				// the frame menu: Hearthframe's pictures of the frames of this shape
+				// the frame menu: the pictures of the frames of this shape
 				std::map<int, Preview> previews;
 				if (a_frame) {
 					std::error_code ec;
-					const auto      dir = std::filesystem::absolute(std::filesystem::path(L"Data\\SKSE\\Plugins\\Hearthframe\\FramePreviews"), ec);
+					const auto      dir = std::filesystem::absolute(std::filesystem::path(L"Data\\SKSE\\Plugins\\Hearthpuzzle\\FramePreviews"), ec);
 					const auto&     sh = Frames::kShapes[Frames::ClampShape(v.shape)];
 					for (int i = sh.first; i < sh.first + sh.count; ++i) {
 						int         w = 0, h = 0;

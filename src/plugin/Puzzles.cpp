@@ -49,7 +49,6 @@ namespace Puzzles
 		std::array<RE::TESObjectBOOK*, EspIds::kSlots> g_books{};
 		RE::TESBoundObject*                            g_box = nullptr;
 		std::array<RE::TESBoundObject*, Frames::kFrameCount> g_frames{};
-		bool                                           g_hearthframe = false;
 		RE::BGSKeyword*                                g_clutter = nullptr;
 		RE::BGSKeyword*                                g_npc = nullptr;
 		std::mt19937                                   g_rng{ std::random_device{}() };
@@ -622,10 +621,6 @@ namespace Puzzles
 							return;
 						}
 						if (v.finished) {
-							if (!HearthframeInstalled()) {
-								Art::Notify("Framed puzzles hang in Hearthframe's frames - install Hearthframe to hang it");
-								return;
-							}
 							Place::BeginFrame(slot);
 						} else {
 							Place::BeginBox(slot);
@@ -824,18 +819,14 @@ namespace Puzzles
 		fs::create_directories(Pictures::ScreenshotFolder(), ec);
 		fs::create_directories(Art::DataPath("textures\\Hearthpuzzle\\Made"), ec);
 		spdlog::info("Pictures: {} in {}", Pictures::List().size(), Art::ToUtf8(Pictures::Folder()));
-		// the frames are Hearthframe's meshes
+		// the frames' meshes (Hearthframe's, copied in)
 		{
 			int found = 0;
 			for (const auto* stem : Frames::kStems) {
-				found += fs::exists(Art::DataPath(std::string("meshes\\Hearthframe\\") + stem + ".nif"), ec) ? 1 : 0;
+				found += fs::exists(Art::DataPath(std::string("meshes\\Hearthpuzzle\\Frames\\") + stem + ".nif"), ec) ? 1 : 0;
 			}
-			g_hearthframe = found > 0;
 			if (found < Frames::kFrameCount) {
-				spdlog::warn("Hearthframe's frame meshes: {} of {} found in Data\\meshes\\Hearthframe - {}", found, Frames::kFrameCount,
-					found ? "the missing ones show nothing" : "install Hearthframe to hang finished puzzles");
-			} else {
-				spdlog::info("Hearthframe's frames: all {} found", found);
+				spdlog::warn("Frame meshes: only {} of {} in Data\\meshes\\Hearthpuzzle\\Frames (reinstall Hearthpuzzle)", found, Frames::kFrameCount);
 			}
 		}
 		return g_box && frames == Frames::kFrameCount && books == EspIds::kSlots;
@@ -932,8 +923,6 @@ namespace Puzzles
 		}
 		return -1;
 	}
-
-	bool HearthframeInstalled() { return g_hearthframe; }
 
 	void BoardSize(int a_shape, float& a_w, float& a_h)
 	{

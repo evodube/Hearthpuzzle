@@ -5,7 +5,7 @@
 // The puzzles of this save. Each is one of the plugin's 64 puzzle items (a slot): its picture, its size, the pieces'
 // places when it's been started, whether it's finished (framed). Merchants of general goods get new ones every few
 // days, and now and then someone killed carries one. A puzzle set down is a box in the world (the plugin's box
-// activator); finished, it hangs on a wall in one of Hearthframe's frames (its meshes: Hearthframe must be installed).
+// activator); finished, it hangs on a wall in one of Hearthframe's frames (copied in: Hearthframe isn't needed).
 namespace Puzzles
 {
 	struct View
@@ -35,7 +35,6 @@ namespace Puzzles
 	RE::TESBoundObject* BoxForm();
 	RE::TESBoundObject* FrameForm(int a_index);              // Frames::Index(shape, style)
 	int                 FrameIndexOf(const RE::TESForm* a_base);  // -1: not one of our frames
-	bool                HearthframeInstalled();
 	// The board in the table's units for a shape: its long side 1000
 	void BoardSize(int a_shape, float& a_w, float& a_h);
 
