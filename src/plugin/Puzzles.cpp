@@ -501,9 +501,25 @@ namespace Puzzles
 				return -1;
 			}
 			const auto& pick = *fresh[std::uniform_int_distribution<std::size_t>(0, fresh.size() - 1)(g_rng)];
-			// mostly medium; extra large is rarer
-			const int roll = std::uniform_int_distribution<int>(0, 99)(g_rng);
-			const int size = roll < 25 ? 0 : roll < 62 ? 1 : roll < 87 ? 2 : 3;
+			// the size, by the chances set (Config: 25 / 37 / 25 / 13 unless changed)
+			const auto& ch = Config::Get().chance;
+			int         total = 0;
+			for (const int c : ch) {
+				total += (std::max)(0, c);
+			}
+			int size = 1;
+			if (total > 0) {
+				int roll = std::uniform_int_distribution<int>(0, total - 1)(g_rng);
+				for (int k = 0; k < 4; ++k) {
+					if (roll < (std::max)(0, ch[k])) {
+						size = k;
+						break;
+					}
+					roll -= (std::max)(0, ch[k]);
+				}
+			} else {
+				size = std::uniform_int_distribution<int>(0, 3)(g_rng);  // (all 0: any)
+			}
 			Slot      s;
 			s.used = true;
 			s.id = NewId();

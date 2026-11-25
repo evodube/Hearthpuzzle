@@ -18,11 +18,12 @@ find_path(STB_INCLUDE_DIRS "stb_image.h" REQUIRED)
 add_commonlibsse_plugin(${PROJECT_NAME}
     AUTHOR "evodube"
     USE_ADDRESS_LIBRARY
-    SOURCES src/plugin/main.cpp src/plugin/Config.cpp src/plugin/Art.cpp src/plugin/Dds.cpp src/plugin/Pictures.cpp
+    SOURCES src/plugin/main.cpp src/plugin/Config.cpp
+    src/plugin/Menu.cpp src/plugin/Art.cpp src/plugin/Dds.cpp src/plugin/Pictures.cpp
             src/plugin/Puzzles.cpp src/plugin/Place.cpp src/plugin/Table.cpp src/plugin/Overlay.cpp
             src/sim/Jigsaw.cpp)
 
-target_include_directories(${PROJECT_NAME} PRIVATE src/plugin ${STB_INCLUDE_DIRS})
+target_include_directories(${PROJECT_NAME} PRIVATE src/plugin extern/SKSEMenuFramework ${STB_INCLUDE_DIRS})
 target_precompile_headers(${PROJECT_NAME} PRIVATE src/plugin/PCH.h)
 target_compile_definitions(${PROJECT_NAME} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(${PROJECT_NAME} PRIVATE imgui::imgui d3d11 dxgi dxguid ole32 shell32 uuid winmm)

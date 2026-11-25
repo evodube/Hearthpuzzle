@@ -16,6 +16,9 @@ namespace Config
 
 		// [Puzzles] how many pieces each size has (about: the grid fits the picture)
 		int pieces[4] = { 48, 108, 300, 500 };
+		// how often a new puzzle comes out each size, in percent (they add up to 100: 100 for one size and 0 for the
+		// rest makes only that size)
+		int chance[4] = { 25, 37, 25, 13 };
 
 		// [Frames] hanging a finished puzzle (Hearthframe's frames, Hearthframe's controls)
 		int resizeWith = 0;    // 0: wheel and Left / Right size it, 1: Left / Right only (the wheel zooms the camera), 2: the wheel only
@@ -34,7 +37,9 @@ namespace Config
 	};
 
 	const Values& Get();
+	Values&       Edit();  // (the settings page: changes apply at once)
 	void          Load();
+	void          Save();  // what's set now, into the INI
 	std::string   IniPath();
 
 	// The size names: Small, Medium, Large, Extra Large

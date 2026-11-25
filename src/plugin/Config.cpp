@@ -35,6 +35,7 @@ namespace Config
 	}
 
 	const Values& Get() { return g_values; }
+	Values&       Edit() { return g_values; }
 	std::string   IniPath() { return g_ini; }
 
 	const char* SizeName(int a_size)
@@ -57,6 +58,10 @@ namespace Config
 		for (int i = 0; i < 4; ++i) {
 			v.pieces[i] = std::clamp(ReadInt("Puzzles", kKeys[i], v.pieces[i]), 6, 1500);
 		}
+		static constexpr const char* kChance[4] = { "iChanceSmall", "iChanceMedium", "iChanceLarge", "iChanceExtraLarge" };
+		for (int i = 0; i < 4; ++i) {
+			v.chance[i] = std::clamp(ReadInt("Puzzles", kChance[i], v.chance[i]), 0, 100);
+		}
 		v.resizeWith = std::clamp(ReadInt("Frames", "iResizeWith", v.resizeWith), 0, 2);
 		v.defaultFrame = std::clamp(ReadInt("Frames", "iDefaultFrame", v.defaultFrame), 0, 28);
 		v.shops = ReadInt("Shops", "bShops", v.shops ? 1 : 0) != 0;
@@ -64,8 +69,32 @@ namespace Config
 		v.restockDays = std::clamp(ReadFloat("Shops", "fRestockDays", v.restockDays), 0.0f, 60.0f);
 		v.lootChance = std::clamp(ReadFloat("Loot", "fLootChance", v.lootChance), 0.0f, 1.0f);
 		v.logInput = ReadInt("Debug", "bLogInput", 0) != 0;
+		spdlog::info("Size chances: {}% small, {}% medium, {}% large, {}% extra large", v.chance[0], v.chance[1], v.chance[2], v.chance[3]);
 		spdlog::info("INI {} ({}): screenshot key {:X}, pieces {}/{}/{}/{}, shops {} ({} each, every {:.1f} days), loot {:.0f}%", g_ini,
 			std::filesystem::exists(g_ini, ec) ? "found" : "not found, defaults", v.screenshotKey, v.pieces[0], v.pieces[1], v.pieces[2], v.pieces[3],
 			v.shops, v.perShop, v.restockDays, v.lootChance * 100.0f);
+	}
+
+	void Save()
+	{
+		const auto& v = g_values;
+		auto        put = [](const char* a_section, const char* a_key, const std::string& a_value) {
+            ::WritePrivateProfileStringA(a_section, a_key, a_value.c_str(), g_ini.c_str());
+		};
+		auto f = [](float a_v) { return fmt::format("{:.2f}", a_v); };
+		put("General", "fMouseSpeed", f(v.mouseSpeed));
+		put("General", "fUIScale", f(v.uiScale));
+		put("General", "fSoundVolume", f(v.soundVolume));
+		static constexpr const char* kKeys[4] = { "iSmall", "iMedium", "iLarge", "iExtraLarge" };
+		static constexpr const char* kChance[4] = { "iChanceSmall", "iChanceMedium", "iChanceLarge", "iChanceExtraLarge" };
+		for (int i = 0; i < 4; ++i) {
+			put("Puzzles", kKeys[i], std::to_string(v.pieces[i]));
+			put("Puzzles", kChance[i], std::to_string(v.chance[i]));
+		}
+		put("Shops", "bShops", v.shops ? "1" : "0");
+		put("Shops", "iPerShop", std::to_string(v.perShop));
+		put("Shops", "fRestockDays", f(v.restockDays));
+		put("Loot", "fLootChance", f(v.lootChance));
+		spdlog::info("Settings saved to {}", g_ini);
 	}
 }
