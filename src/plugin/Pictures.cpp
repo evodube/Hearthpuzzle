@@ -62,7 +62,7 @@ namespace Pictures
 			}
 			auto ext = it->path().extension().wstring();
 			std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
-			if (ext != L".png" && ext != L".jpg" && ext != L".jpeg" && ext != L".bmp" && ext != L".tga") {
+			if (ext != L".png" && ext != L".jpg" && ext != L".jpeg") {
 				continue;
 			}
 			const auto rel = fs::relative(it->path(), root, ec);

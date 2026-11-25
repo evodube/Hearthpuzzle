@@ -5,7 +5,7 @@ Jigsaw puzzles in Skyrim, made from your own pictures and from screenshots you t
 
 Requirements: SKSE64 and Address Library for SKSE Plugins for your game version (1.5.97 and 1.6). The plugin is ESL-flagged.
 
-Pictures: put png / jpg / bmp / tga files in Data\SKSE\Plugins\Hearthpuzzle\Images. Press F11 in the game to take a
+Pictures: put png or jpg files in Data\SKSE\Plugins\Hearthpuzzle\Images. Press F11 in the game to take a
 screenshot (without the HUD) for a puzzle; it's named after where you are.
 
 Getting puzzles: general goods merchants have a couple for sale (new ones every few days), and now and then someone

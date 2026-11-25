@@ -21,7 +21,7 @@ namespace Dds
 	unsigned char* DecodePicture(const std::filesystem::path& a_path, int& a_w, int& a_h, std::string& a_error, bool& a_notFound);
 	void           FreePixels(unsigned char* a_px);
 
-	// Decodes a picture (png/jpg/bmp/tga), centre-crops it to a_width:a_height, resizes it,
+	// Decodes a picture (png/jpg), centre-crops it to a_width:a_height, resizes it,
 	// builds the full mip chain and writes a BC1 (DXT1) .dds. Writes to a temp file first and
 	// renames, so the game never sees a half-written texture. Returns false and fills a_error on failure.
 	bool ConvertPicture(const std::filesystem::path& a_source, int a_width, int a_height,

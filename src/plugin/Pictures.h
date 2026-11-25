@@ -2,7 +2,7 @@
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #pragma once
 
-// The pictures puzzles are made from: Data\SKSE\Plugins\Hearthpuzzle\Images (your own: png, jpg, bmp, tga) and its
+// The pictures puzzles are made from: Data\SKSE\Plugins\Hearthpuzzle\Images (your own: png, jpg) and its
 // Screenshots folder (the screenshot key). A puzzle's picture is centre-cropped to 4:3, lying or standing as the
 // picture is.
 namespace Pictures
