@@ -89,6 +89,36 @@ namespace Table
 		std::atomic<bool> g_closing{ false };
 
 
+		// ------------------------------------------------------------------ the world's sounds, quiet while you puzzle
+		// (a fire, the wind, the music: the game pausing doesn't stop its loops). Every sound category's volume is set
+		// to 0 and put back as it was (your own settings) when the table closes. Main thread.
+		std::vector<std::pair<RE::BGSSoundCategory*, float>> g_muted;
+
+		void MuteGame(bool a_mute)
+		{
+			if (a_mute) {
+				if (!g_muted.empty()) {
+					return;
+				}
+				auto* dh = RE::TESDataHandler::GetSingleton();
+				if (!dh) {
+					return;
+				}
+				for (auto* c : dh->GetFormArray<RE::BGSSoundCategory>()) {
+					if (c) {
+						g_muted.emplace_back(c, c->GetCategoryVolume());
+						c->SetCategoryVolume(0.0f);
+					}
+				}
+				spdlog::info("Table: the world's sounds hushed ({} categories)", g_muted.size());
+			} else {
+				for (const auto& [c, v] : g_muted) {
+					c->SetCategoryVolume(v);
+				}
+				g_muted.clear();
+			}
+		}
+
 		// ------------------------------------------------------------------ the menu: pauses the game, blurs it
 		bool g_blurred = false, g_hidHud = false;
 
@@ -199,6 +229,7 @@ namespace Table
 			}
 			Overlay::SetOpen(false);
 			Music::SetOn(false);
+			MuteGame(false);
 			if (a_hide) {
 				ShowMenu(false);
 			}
@@ -359,6 +390,9 @@ namespace Table
 				}
 			}
 			Overlay::SetOpen(true);
+			if (a_mode != Mode::Frame) {  // (a hung frame's menu: the world's in sight, and heard)
+				MuteGame(true);
+			}
 			ShowMenu(true);
 			Load(token, std::move(v), a_mode);
 			return true;
