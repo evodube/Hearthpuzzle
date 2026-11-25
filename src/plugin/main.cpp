@@ -202,6 +202,7 @@ namespace
 				}
 				Place::Cancel(false);
 				Puzzles::OnGameLoaded();
+				Table::RepairSound();
 				break;
 			}
 		default:

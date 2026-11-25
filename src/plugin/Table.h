@@ -14,6 +14,7 @@ namespace Table
 	void OpenFrame(int a_slot, RE::ObjectRefHandle a_frame);  // main thread: the menu of a hung frame
 	void OpenHang(int a_slot);                                 // main thread: choose its frame, then hang it
 	bool IsOpen();
+	void RepairSound();  // main thread, each load: undoes 0.3.1-0.3.2's silenced sound categories
 
 	// Render thread (from the overlay)
 	void SetupUi(float a_screenH);

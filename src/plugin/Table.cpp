@@ -89,36 +89,6 @@ namespace Table
 		std::atomic<bool> g_closing{ false };
 
 
-		// ------------------------------------------------------------------ the world's sounds, quiet while you puzzle
-		// (a fire, the wind, the music: the game pausing doesn't stop its loops). Every sound category's volume is set
-		// to 0 and put back as it was (your own settings) when the table closes. Main thread.
-		std::vector<std::pair<RE::BGSSoundCategory*, float>> g_muted;
-
-		void MuteGame(bool a_mute)
-		{
-			if (a_mute) {
-				if (!g_muted.empty()) {
-					return;
-				}
-				auto* dh = RE::TESDataHandler::GetSingleton();
-				if (!dh) {
-					return;
-				}
-				for (auto* c : dh->GetFormArray<RE::BGSSoundCategory>()) {
-					if (c) {
-						g_muted.emplace_back(c, c->GetCategoryVolume());
-						c->SetCategoryVolume(0.0f);
-					}
-				}
-				spdlog::info("Table: the world's sounds hushed ({} categories)", g_muted.size());
-			} else {
-				for (const auto& [c, v] : g_muted) {
-					c->SetCategoryVolume(v);
-				}
-				g_muted.clear();
-			}
-		}
-
 		// ------------------------------------------------------------------ the menu: pauses the game, blurs it
 		bool g_blurred = false, g_hidHud = false;
 
@@ -229,7 +199,6 @@ namespace Table
 			}
 			Overlay::SetOpen(false);
 			Music::SetOn(false);
-			MuteGame(false);
 			if (a_hide) {
 				ShowMenu(false);
 			}
@@ -390,9 +359,6 @@ namespace Table
 				}
 			}
 			Overlay::SetOpen(true);
-			if (a_mode != Mode::Frame) {  // (a hung frame's menu: the world's in sight, and heard)
-				MuteGame(true);
-			}
 			ShowMenu(true);
 			Load(token, std::move(v), a_mode);
 			return true;
@@ -1574,6 +1540,32 @@ namespace Table
 			}
 			x += S(3);
 			x += Text(dl, F.sans, ImVec2(x, mid - F.sans->FontSize * 0.5f), kGrey, p.what, 0.05f, 0.9f) - 0.05f * F.sans->FontSize + sep;
+		}
+	}
+
+	// 0.3.1 and 0.3.2 hushed the world by setting every sound category's volume to 0 while the table was open, and that
+	// could leave the game silent. Any category still at 0 that isn't one of the audio menu's sliders goes back to full
+	// (theirs are the player's own settings: left as they are, and said in the log). Main thread, on each load.
+	void RepairSound()
+	{
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		if (!dh) {
+			return;
+		}
+		int fixed = 0;
+		for (auto* c : dh->GetFormArray<RE::BGSSoundCategory>()) {
+			if (!c || c->GetCategoryVolume() > 0.0001f) {
+				continue;
+			}
+			if (c->IsMenuCategory()) {
+				spdlog::warn("Sound: the \"{}\" slider ({:08X}) is at 0 in the game's audio settings", c->GetFullName(), c->GetFormID());
+				continue;
+			}
+			c->SetCategoryVolume(1.0f);
+			++fixed;
+		}
+		if (fixed > 0) {
+			spdlog::info("Sound: {} sound categories were silent and are back at full volume", fixed);
 		}
 	}
 
