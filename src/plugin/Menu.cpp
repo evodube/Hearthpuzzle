@@ -139,6 +139,8 @@ namespace Menu
 			UI::SeparatorText("The puzzle table");
 			Changed(UI::SliderFloat("Sound volume", &v.soundVolume, 0.0f, 1.0f, "%.2f"));
 			Hint("Pieces joining, the lid, finishing (0 for none).");
+			Changed(UI::SliderFloat("Music volume", &v.musicVolume, 0.0f, 1.0f, "%.2f"));
+			Hint("The tavern music while you puzzle (0 for none). Changes at once; tracks are the .ogg files in Hearthpuzzle\\Music.");
 			Changed(UI::SliderFloat("Mouse speed", &v.mouseSpeed, 0.1f, 4.0f, "%.2f"));
 			Changed(UI::SliderFloat("Interface size", &v.uiScale, 0.5f, 2.0f, "%.2f"));
 			Hint("The table's buttons and text: from the next time the game starts.");

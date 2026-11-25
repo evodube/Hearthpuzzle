@@ -53,6 +53,7 @@ namespace Config
 		v.mouseSpeed = std::clamp(ReadFloat("General", "fMouseSpeed", v.mouseSpeed), 0.1f, 10.0f);
 		v.uiScale = std::clamp(ReadFloat("General", "fUIScale", v.uiScale), 0.5f, 2.5f);
 		v.soundVolume = std::clamp(ReadFloat("General", "fSoundVolume", v.soundVolume), 0.0f, 1.0f);
+		v.musicVolume = std::clamp(ReadFloat("General", "fMusicVolume", v.musicVolume), 0.0f, 1.0f);
 		v.pictureSize = std::clamp(ReadInt("General", "iPictureSize", v.pictureSize), 512, 4096);
 		static constexpr const char* kKeys[4] = { "iSmall", "iMedium", "iLarge", "iExtraLarge" };
 		for (int i = 0; i < 4; ++i) {
@@ -85,6 +86,7 @@ namespace Config
 		put("General", "fMouseSpeed", f(v.mouseSpeed));
 		put("General", "fUIScale", f(v.uiScale));
 		put("General", "fSoundVolume", f(v.soundVolume));
+		put("General", "fMusicVolume", f(v.musicVolume));
 		static constexpr const char* kKeys[4] = { "iSmall", "iMedium", "iLarge", "iExtraLarge" };
 		static constexpr const char* kChance[4] = { "iChanceSmall", "iChanceMedium", "iChanceLarge", "iChanceExtraLarge" };
 		for (int i = 0; i < 4; ++i) {

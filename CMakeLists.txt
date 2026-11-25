@@ -19,7 +19,7 @@ add_commonlibsse_plugin(${PROJECT_NAME}
     AUTHOR "evodube"
     USE_ADDRESS_LIBRARY
     SOURCES src/plugin/main.cpp src/plugin/Config.cpp
-    src/plugin/Menu.cpp src/plugin/Art.cpp src/plugin/Dds.cpp src/plugin/Pictures.cpp
+    src/plugin/Menu.cpp src/plugin/Music.cpp src/plugin/StbVorbis.cpp src/plugin/Art.cpp src/plugin/Dds.cpp src/plugin/Pictures.cpp
             src/plugin/Puzzles.cpp src/plugin/Place.cpp src/plugin/Table.cpp src/plugin/Overlay.cpp
             src/sim/Jigsaw.cpp)
 

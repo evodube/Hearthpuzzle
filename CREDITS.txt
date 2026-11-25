@@ -8,5 +8,7 @@ in SKSE\Plugins\Hearthpuzzle\FramePreviews are Hearthframe's renders of them. Th
 GPL; they are shipped under their author's own permissions.
 
 Third-party code: CommonLibSSE-NG (GPL-3.0 with exceptions), Dear ImGui (MIT), stb (MIT / public domain).
-Fonts (SIL Open Font License 1.1): Barlow Condensed, Fondamento (Fonts\OFL-*.txt).
+Fonts (SIL Open Font License 1.1): Barlow Condensed, Fondamento, IM Fell English SC (Fonts\OFL-*.txt).
+Music: the five tavern tracks from "Around the Fire" (Nexus Mods, Skyrim SE mod 36144), as SkyrimYacht ships them.
+stb_vorbis (public domain / MIT, Sean Barrett) decodes them.
 The jigsaw tab shape follows Draradech's jigsaw generator.

@@ -7,6 +7,7 @@
 #include "Dds.h"
 #include "Frames.h"
 #include "Overlay.h"
+#include "Music.h"
 #include "Pictures.h"
 #include "Place.h"
 #include "Puzzles.h"
@@ -197,6 +198,7 @@ namespace Table
 				Puzzles::SaveProgress(slot, std::move(state), cols, rows, shape);
 			}
 			Overlay::SetOpen(false);
+			Music::SetOn(false);
 			if (a_hide) {
 				ShowMenu(false);
 			}
@@ -1408,6 +1410,7 @@ namespace Table
 	{
 		if (Begin(Mode::Puzzle, a_slot, a_box)) {
 			Overlay::PlaySoundFile("open");
+			Music::SetOn(true);
 		}
 	}
 

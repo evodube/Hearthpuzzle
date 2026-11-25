@@ -8,6 +8,7 @@
 #include "Pictures.h"
 #include "Place.h"
 #include "Table.h"
+#include "Music.h"
 
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include <imgui.h>
@@ -771,6 +772,7 @@ namespace Overlay
 			return;
 		}
 		Table::Housekeeping();
+		Music::Tick();
 		// a screenshot waiting for the HUD to be gone
 		if (const int left = g_shotFrames.load(); left > 0) {
 			if (g_shotFrames.fetch_sub(1) == 1) {
