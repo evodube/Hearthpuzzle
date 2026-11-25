@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cstdlib>
 // Hearthpuzzle - the puzzle without the game: cut, triangles, snapping, saving.
 // g++ -std=c++20 -O2 -Wall -Wextra -Werror -o build/jigsaw_test tests/jigsaw_test.cpp src/sim/Jigsaw.cpp && ./build/jigsaw_test
 #include "../src/sim/Jigsaw.h"
@@ -141,6 +143,25 @@ namespace
 		// the edges gathered: still all there
 		pz.GatherEdges();
 		CHECK(pz.GroupCount() == c * r - 1);
+		{
+			// and not in the order they were cut: laid out in that order, the border's all but done for you. Of the
+			// edge pieces next to each other in the rows, few should be neighbours in the picture
+			std::vector<std::pair<float, int>> laid;  // (place in the rows, piece)
+			for (const auto& g : pz.Groups()) {
+				if (g.alive && g.pieces.size() == 1 && pz.Pieces()[g.pieces[0]].edge) {
+					const auto o = pz.PieceOrigin(g.pieces[0]);
+					laid.push_back({ o.y * 100000.0f + o.x, g.pieces[0] });
+				}
+			}
+			std::sort(laid.begin(), laid.end());
+			int next = 0;
+			for (std::size_t k = 1; k < laid.size(); ++k) {
+				const int a = laid[k - 1].second, b = laid[k].second;
+				const int ax = a % c, ay = a / c, bx = b % c, by = b / c;
+				next += std::abs(ax - bx) + std::abs(ay - by) == 1 ? 1 : 0;
+			}
+			CHECK(next * 3 < static_cast<int>(laid.size()));
+		}
 		// solve it: each group moved onto the board, near enough, and dropped
 		for (int guard = 0; guard < 4 && !pz.Complete(); ++guard) {
 			for (int g : pz.DrawOrder()) {

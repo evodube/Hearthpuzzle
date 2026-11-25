@@ -453,6 +453,11 @@ namespace jig
 				singles.push_back(static_cast<int>(g));
 			}
 		}
+		// shuffled (as cut they'd come out in order, the border all but laid out for you): a fresh order each time
+		Rng rng(static_cast<std::uint64_t>(seed_) * 31u + static_cast<std::uint64_t>(topZ_) + 0xED6Eu);
+		for (int i = static_cast<int>(singles.size()) - 1; i > 0; --i) {
+			std::swap(singles[i], singles[rng.Below(i + 1)]);
+		}
 		// in rows under the board, then over it
 		float x = tmin_.x + spacing * 0.5f;
 		float y = boardH_ + 0.4f * big + spacing * 0.5f;
