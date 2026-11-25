@@ -22,6 +22,13 @@ namespace Pictures
 	std::string CleanTitle(std::string a_title);
 	std::filesystem::path PathOf(const std::string& a_file);  // the full path of an Entry's file
 
+	// A picture's fingerprint, from what's in it rather than its name ("" if it can't be read): its size and a hash of
+	// its first and last 64 KB. A renamed (or moved) picture keeps it, so a puzzle can find its picture again.
+	// Remembered per file until the file changes. Any thread.
+	std::string Print(const std::string& a_file);
+	// The picture with that fingerprint, wherever it is now and whatever it's called ("" if none)
+	std::string Find(const std::string& a_print);
+
 	// The frame shape (Frames::kShapes) closest to a picture of a_w x a_h
 	int AutoShape(int a_w, int a_h);
 	// A shape's picture in pixels, its long side a_long (both multiples of 4)

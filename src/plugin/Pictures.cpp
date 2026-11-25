@@ -97,6 +97,79 @@ namespace Pictures
 		return out;
 	}
 
+	namespace
+	{
+		struct Known
+		{
+			std::uintmax_t size = 0;
+			std::int64_t   time = 0;
+			std::string    print;
+		};
+		std::mutex                         g_printMtx;
+		std::map<std::wstring, Known>      g_prints;  // full path (lower case) -> its fingerprint
+
+		std::uint64_t Fnv(std::uint64_t a_h, const char* a_p, std::size_t a_n)
+		{
+			for (std::size_t i = 0; i < a_n; ++i) {
+				a_h ^= static_cast<unsigned char>(a_p[i]);
+				a_h *= 0x100000001B3ull;
+			}
+			return a_h;
+		}
+	}
+
+	std::string Print(const std::string& a_file)
+	{
+		std::error_code ec;
+		const auto      path = PathOf(a_file);
+		const auto      size = fs::file_size(path, ec);
+		if (ec || size == 0) {
+			return {};
+		}
+		const auto time = fs::last_write_time(path, ec).time_since_epoch().count();
+		auto       key = path.wstring();
+		std::transform(key.begin(), key.end(), key.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+		{
+			std::lock_guard lk(g_printMtx);
+			if (const auto it = g_prints.find(key); it != g_prints.end() && it->second.size == size && it->second.time == time) {
+				return it->second.print;
+			}
+		}
+		std::ifstream f(path, std::ios::binary);
+		if (!f) {
+			return {};
+		}
+		constexpr std::size_t kPart = 64 * 1024;
+		std::vector<char>     buf(kPart);
+		std::uint64_t         h = 0xCBF29CE484222325ull;
+		h = Fnv(h, reinterpret_cast<const char*>(&size), sizeof size);
+		f.read(buf.data(), static_cast<std::streamsize>((std::min<std::uintmax_t>)(kPart, size)));
+		h = Fnv(h, buf.data(), static_cast<std::size_t>(f.gcount()));
+		if (size > kPart) {
+			f.clear();
+			f.seekg(-static_cast<std::streamoff>((std::min<std::uintmax_t>)(kPart, size - kPart)), std::ios::end);
+			f.read(buf.data(), static_cast<std::streamsize>((std::min<std::uintmax_t>)(kPart, size - kPart)));
+			h = Fnv(h, buf.data(), static_cast<std::size_t>(f.gcount()));
+		}
+		const auto print = fmt::format("#{:016x}", h);
+		std::lock_guard lk(g_printMtx);
+		g_prints[key] = { size, time, print };
+		return print;
+	}
+
+	std::string Find(const std::string& a_print)
+	{
+		if (a_print.empty()) {
+			return {};
+		}
+		for (const auto& e : List()) {
+			if (Print(e.file) == a_print) {
+				return e.file;
+			}
+		}
+		return {};
+	}
+
 	int AutoShape(int a_w, int a_h)
 	{
 		if (a_w <= 0 || a_h <= 0) {

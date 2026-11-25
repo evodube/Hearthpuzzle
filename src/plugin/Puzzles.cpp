@@ -31,6 +31,7 @@ namespace Puzzles
 		{
 			bool                      used = false;
 			std::string               id, picture, title;
+			std::string               print;  // the picture's fingerprint (Pictures::Print): finds it again if it's renamed
 			int                       size = 1;
 			int                       cols = 0, rows = 0;
 			int                       shape = 0, style = -1;
@@ -187,6 +188,53 @@ namespace Puzzles
 			book->fullName = name.c_str();
 			book->value = value;
 			book->SetModel(finished ? kFrameItemModel : kBoxItemModel);
+		}
+
+		// A puzzle's picture, found again if it's been renamed or moved: its file is checked against its fingerprint and,
+		// if it's gone or isn't the same picture any more, the picture with that fingerprint is looked for. Any thread.
+		std::string Resolve(int a_slot)
+		{
+			std::string pic, print;
+			{
+				std::lock_guard lk(g_mtx);
+				const auto&     s = g_slots[a_slot];
+				if (!s.used) {
+					return {};
+				}
+				pic = s.picture;
+				print = s.print;
+			}
+			const std::string now = Pictures::Print(pic);  // ("" when the file's gone)
+			if (print.empty()) {
+				// (a puzzle from before fingerprints: its picture's is taken now, while it's where it was)
+				if (!now.empty()) {
+					std::lock_guard lk(g_mtx);
+					auto&           s = g_slots[a_slot];
+					if (s.used && s.picture == pic) {
+						s.print = now;
+						g_usedPictures.insert(now);
+					}
+				}
+				return pic;
+			}
+			if (now == print) {
+				return pic;
+			}
+			const std::string found = Pictures::Find(print);
+			if (found.empty()) {
+				static std::set<std::string> s_told;
+				if (s_told.insert(print).second) {
+					spdlog::warn("Puzzle {}: its picture {} is gone (not found under another name either)", a_slot + 1, pic);
+				}
+				return pic;
+			}
+			spdlog::info("Puzzle {}: its picture was renamed or moved: {} -> {}", a_slot + 1, pic, found);
+			std::lock_guard lk(g_mtx);
+			auto&           s = g_slots[a_slot];
+			if (s.used && s.print == print) {
+				s.picture = found;
+			}
+			return found;
 		}
 
 		// A framed puzzle's box art isn't needed any more (it's never a box again): its lid texture goes
@@ -391,6 +439,7 @@ namespace Puzzles
 
 		void EnsureTextures(int a_slot)
 		{
+			Resolve(a_slot);
 			Slot s;
 			{
 				std::lock_guard lk(g_mtx);
@@ -481,12 +530,18 @@ namespace Puzzles
 				spdlog::info("All {} puzzle slots are in use", EspIds::kSlots);
 				return -1;
 			}
+			// (fingerprints first, outside the lock: a renamed picture, or a copy under another name, is the same picture)
+			std::vector<std::string> prints;
+			prints.reserve(pictures.size());
+			for (const auto& p : pictures) {
+				prints.push_back(Pictures::Print(p.file));
+			}
 			std::vector<const Pictures::Entry*> fresh;
 			{
 				std::lock_guard lk(g_mtx);
 				for (const auto& p : pictures) {
 					// once only: a picture that's been a puzzle before (bought, looted, sold off, framed) never is again
-					if (!g_usedPictures.contains(PictureKey(p.file))) {
+					if (!g_usedPictures.contains(PictureKey(p.file)) && !g_usedPictures.contains(prints[&p - pictures.data()])) {
 						fresh.push_back(&p);
 					}
 				}
@@ -524,6 +579,7 @@ namespace Puzzles
 			s.used = true;
 			s.id = NewId();
 			s.picture = pick.file;
+			s.print = prints[&pick - pictures.data()];
 			s.title = pick.title;
 			s.size = size;
 			s.seed = g_rng();
@@ -533,6 +589,9 @@ namespace Puzzles
 				std::lock_guard lk(g_mtx);
 				g_slots[slot] = s;
 				g_usedPictures.insert(PictureKey(s.picture));
+				if (!s.print.empty()) {
+					g_usedPictures.insert(s.print);
+				}
 			}
 			NameBook(slot);
 			MakeLid(slot, s.id, s.picture);
@@ -992,6 +1051,7 @@ namespace Puzzles
 		if (a_slot < 0 || a_slot >= EspIds::kSlots) {
 			return false;
 		}
+		Resolve(a_slot);  // (renamed since: found again)
 		std::lock_guard lk(g_mtx);
 		const auto&     s = g_slots[a_slot];
 		if (!s.used) {
@@ -1218,6 +1278,7 @@ namespace Puzzles
 
 	void Finish(int a_slot, RE::ObjectRefHandle a_box)
 	{
+		Resolve(a_slot);
 		Slot s;
 		{
 			std::lock_guard lk(g_mtx);
@@ -1279,13 +1340,14 @@ namespace Puzzles
 	{
 		Place::Save(a_intfc);
 		std::lock_guard lk(g_mtx);
-		if (a_intfc->OpenRecord(kRecordSlots, 2)) {
+		if (a_intfc->OpenRecord(kRecordSlots, 3)) {
 			a_intfc->WriteRecordData(static_cast<std::uint32_t>(g_slots.size()));
 			for (const auto& s : g_slots) {
 				a_intfc->WriteRecordData(static_cast<std::uint8_t>(s.used));
 				WriteString(a_intfc, s.id);
 				WriteString(a_intfc, s.picture);
 				WriteString(a_intfc, s.title);
+				WriteString(a_intfc, s.print);
 				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.size));
 				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.cols));
 				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.rows));
@@ -1328,7 +1390,7 @@ namespace Puzzles
 	{
 		std::uint32_t type = 0, version = 0, length = 0;
 		while (a_intfc->GetNextRecordInfo(type, version, length)) {
-			if (type == kRecordSlots && version == 2) {
+			if (type == kRecordSlots && (version == 2 || version == 3)) {
 				std::uint32_t n = 0;
 				a_intfc->ReadRecordData(n);
 				std::lock_guard lk(g_mtx);
@@ -1338,7 +1400,7 @@ namespace Puzzles
 					std::int32_t  size = 1, cols = 0, rows = 0, shape = 0, style = -1;
 					std::uint32_t stateLen = 0;
 					RE::FormID    where = 0;
-					if (a_intfc->ReadRecordData(used) != 1 || !ReadString(a_intfc, s.id) || !ReadString(a_intfc, s.picture) || !ReadString(a_intfc, s.title) ||
+					if (a_intfc->ReadRecordData(used) != 1 || !ReadString(a_intfc, s.id) || !ReadString(a_intfc, s.picture) || !ReadString(a_intfc, s.title) || (version >= 3 && !ReadString(a_intfc, s.print)) ||
 						a_intfc->ReadRecordData(size) != 4 || a_intfc->ReadRecordData(cols) != 4 || a_intfc->ReadRecordData(rows) != 4 ||
 						a_intfc->ReadRecordData(shape) != 4 || a_intfc->ReadRecordData(style) != 4 ||
 						a_intfc->ReadRecordData(flags) != 1 || a_intfc->ReadRecordData(s.seed) != 4 || a_intfc->ReadRecordData(where) != 4 ||
@@ -1418,6 +1480,9 @@ namespace Puzzles
 		for (const auto& s : g_slots) {
 			if (s.used && !s.picture.empty()) {
 				g_usedPictures.insert(PictureKey(s.picture));
+			}
+			if (s.used && !s.print.empty()) {
+				g_usedPictures.insert(s.print);
 			}
 		}
 	}
