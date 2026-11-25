@@ -51,6 +51,50 @@ namespace Puzzles
 		RE::BGSKeyword*                                g_npc = nullptr;
 		std::mt19937                                   g_rng{ std::random_device{}() };
 
+		// The texture work, one job at a time on a worker thread of its own (a save with many puzzles loaded at
+		// once doesn't start a decoder for each)
+		class Jobs
+		{
+		public:
+			void Run(std::function<void()> a_job)
+			{
+				{
+					std::lock_guard lk(mtx_);
+					jobs_.push_back(std::move(a_job));
+					if (!started_) {
+						started_ = true;
+						std::thread([this] { Loop(); }).detach();
+					}
+				}
+				cv_.notify_one();
+			}
+
+		private:
+			void Loop()
+			{
+				for (;;) {
+					std::function<void()> job;
+					{
+						std::unique_lock lk(mtx_);
+						cv_.wait(lk, [this] { return !jobs_.empty(); });
+						job = std::move(jobs_.front());
+						jobs_.pop_front();
+					}
+					try {
+						job();
+					} catch (const std::exception& e) {
+						spdlog::error("Texture job failed: {}", e.what());
+					}
+				}
+			}
+
+			std::mutex                        mtx_;
+			std::condition_variable           cv_;
+			std::deque<std::function<void()>> jobs_;
+			bool                              started_ = false;
+		};
+		Jobs g_jobs;
+
 		float Today()
 		{
 			auto* cal = RE::Calendar::GetSingleton();
@@ -151,7 +195,7 @@ namespace Puzzles
 		// The lid: the picture as box art, in a dark card border with a gold line
 		void MakeLid(int a_slot, std::string a_id, std::string a_file)
 		{
-			std::thread([a_slot, a_id, a_file] {
+			g_jobs.Run([a_slot, a_id, a_file] {
 				Pictures::Loaded pic;
 				std::string      err;
 				if (!Pictures::Load(a_file, 512, pic, err)) {
@@ -218,7 +262,7 @@ namespace Puzzles
 					}
 					Art::Refresh(dds);
 				});
-			}).detach();
+			});
 		}
 
 		// The framed puzzle: the picture with its seams pressed in (shaded in the colour, grooves in the normal map), so
@@ -328,14 +372,14 @@ namespace Puzzles
 				MakeLid(a_slot, s.id, s.picture);
 			}
 			if (s.finished && !fs::exists(Art::DataPath(FrameDds(s.id)), ec)) {
-				std::thread([s] {
+				g_jobs.Run([s] {
 					std::string err;
 					if (MakeFrame(s, err)) {
 						Art::Refresh(FrameDds(s.id));
 					} else {
 						spdlog::error("Puzzle {}: its framed picture couldn't be made: {}", s.title, err);
 					}
-				}).detach();
+				});
 			}
 		}
 
@@ -896,7 +940,7 @@ namespace Puzzles
 			return;
 		}
 		Art::Notify(fmt::format("\"{}\" finished! It's being framed...", s.title));
-		std::thread([a_slot, a_box, s] {
+		g_jobs.Run([a_slot, a_box, s] {
 			std::string err;
 			const bool  ok = MakeFrame(s, err);
 			if (!ok) {
@@ -924,7 +968,7 @@ namespace Puzzles
 				Art::Refresh(FrameDds(id));
 				Art::Notify(fmt::format("\"{}\" is framed - use it from your inventory to hang it", title));
 			});
-		}).detach();
+		});
 	}
 
 	void TakeDown(int a_slot, RE::ObjectRefHandle a_frame)
