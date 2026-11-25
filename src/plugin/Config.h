@@ -1,0 +1,37 @@
+// Hearthpuzzle - jigsaw puzzles from your own pictures in Skyrim Special Edition.
+// Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
+#pragma once
+
+// Data\SKSE\Plugins\Hearthpuzzle.ini (read when the game starts)
+namespace Config
+{
+	struct Values
+	{
+		// [General]
+		int   screenshotKey = 0x57;  // F11: a screenshot for a puzzle (DirectInput scan code; 0 = none)
+		float mouseSpeed = 1.0f;
+		float uiScale = 1.0f;
+		int   pictureSize = 2048;    // the picture's long side while you play (pixels)
+
+		// [Puzzles] how many pieces each size has (about: the grid fits the picture)
+		int pieces[4] = { 48, 108, 300, 500 };
+
+		// [Shops]
+		bool  shops = true;          // general goods merchants sell puzzles
+		int   perShop = 2;           // how many they have in at a time (at most)
+		float restockDays = 3.0f;    // how often they get new ones
+
+		// [Loot]
+		float lootChance = 0.04f;    // that someone killed carries a puzzle (0 = never)
+
+		// [Debug]
+		bool logInput = false;
+	};
+
+	const Values& Get();
+	void          Load();
+	std::string   IniPath();
+
+	// The size names: Small, Medium, Large, Extra Large
+	const char* SizeName(int a_size);
+}

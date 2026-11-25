@@ -1,0 +1,68 @@
+// Hearthpuzzle - jigsaw puzzles from your own pictures in Skyrim Special Edition.
+// Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
+#include "Config.h"
+
+namespace Config
+{
+	namespace
+	{
+		Values      g_values;
+		std::string g_ini;
+
+		float ReadFloat(const char* a_section, const char* a_key, float a_default)
+		{
+			char buf[64]{};
+			::GetPrivateProfileStringA(a_section, a_key, "", buf, sizeof buf, g_ini.c_str());
+			if (!buf[0]) {
+				return a_default;
+			}
+			char*       end = nullptr;
+			const float v = std::strtof(buf, &end);
+			return end != buf && std::isfinite(v) ? v : a_default;
+		}
+
+		int ReadInt(const char* a_section, const char* a_key, int a_default)
+		{
+			char buf[64]{};
+			::GetPrivateProfileStringA(a_section, a_key, "", buf, sizeof buf, g_ini.c_str());
+			if (!buf[0]) {
+				return a_default;
+			}
+			char*      end = nullptr;
+			const long v = std::strtol(buf, &end, 0);  // (0x57 or 87)
+			return end != buf ? static_cast<int>(v) : a_default;
+		}
+	}
+
+	const Values& Get() { return g_values; }
+	std::string   IniPath() { return g_ini; }
+
+	const char* SizeName(int a_size)
+	{
+		static constexpr const char* kNames[4] = { "Small", "Medium", "Large", "Extra Large" };
+		return kNames[std::clamp(a_size, 0, 3)];
+	}
+
+	void Load()
+	{
+		std::error_code ec;
+		g_ini = std::filesystem::absolute(std::filesystem::path(L"Data\\SKSE\\Plugins\\Hearthpuzzle.ini"), ec).string();
+		auto& v = g_values;
+		v.screenshotKey = std::clamp(ReadInt("General", "iScreenshotKey", v.screenshotKey), 0, 255);
+		v.mouseSpeed = std::clamp(ReadFloat("General", "fMouseSpeed", v.mouseSpeed), 0.1f, 10.0f);
+		v.uiScale = std::clamp(ReadFloat("General", "fUIScale", v.uiScale), 0.5f, 2.5f);
+		v.pictureSize = std::clamp(ReadInt("General", "iPictureSize", v.pictureSize), 512, 4096);
+		static constexpr const char* kKeys[4] = { "iSmall", "iMedium", "iLarge", "iExtraLarge" };
+		for (int i = 0; i < 4; ++i) {
+			v.pieces[i] = std::clamp(ReadInt("Puzzles", kKeys[i], v.pieces[i]), 6, 1500);
+		}
+		v.shops = ReadInt("Shops", "bShops", v.shops ? 1 : 0) != 0;
+		v.perShop = std::clamp(ReadInt("Shops", "iPerShop", v.perShop), 0, 6);
+		v.restockDays = std::clamp(ReadFloat("Shops", "fRestockDays", v.restockDays), 0.0f, 60.0f);
+		v.lootChance = std::clamp(ReadFloat("Loot", "fLootChance", v.lootChance), 0.0f, 1.0f);
+		v.logInput = ReadInt("Debug", "bLogInput", 0) != 0;
+		spdlog::info("INI {} ({}): screenshot key {:X}, pieces {}/{}/{}/{}, shops {} ({} each, every {:.1f} days), loot {:.0f}%", g_ini,
+			std::filesystem::exists(g_ini, ec) ? "found" : "not found, defaults", v.screenshotKey, v.pieces[0], v.pieces[1], v.pieces[2], v.pieces[3],
+			v.shops, v.perShop, v.restockDays, v.lootChance * 100.0f);
+	}
+}

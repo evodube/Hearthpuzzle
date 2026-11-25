@@ -1,0 +1,1075 @@
+// Hearthpuzzle - jigsaw puzzles from your own pictures in Skyrim Special Edition.
+// Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
+#include "Puzzles.h"
+
+#include "Art.h"
+#include "Config.h"
+#include "Dds.h"
+#include "EspIds.h"
+#include "Pictures.h"
+#include "Place.h"
+#include "Table.h"
+#include "../sim/Jigsaw.h"
+
+namespace fs = std::filesystem;
+
+namespace Puzzles
+{
+	namespace
+	{
+		constexpr std::uint32_t kRecordSlots = 'SLOT';
+		constexpr std::uint32_t kRecordPlaced = 'PLAC';
+		constexpr std::uint32_t kRecordStock = 'STOK';
+		constexpr RE::FormID    kPlayerID = 0x14;
+		constexpr RE::FormID    kVendorItemClutter = 0x000914E9;
+		constexpr const char*   kBoxItemModel = "Hearthpuzzle\\BoxItem.nif";
+		constexpr const char*   kFrameItemModel = "Hearthpuzzle\\FrameItem.nif";
+
+		struct Slot
+		{
+			bool                      used = false;
+			std::string               id, picture, title;
+			int                       size = 1;
+			int                       cols = 0, rows = 0;
+			bool                      portrait = false, known = false, finished = false;
+			bool                      owned = false;  // the player has had it (it isn't just a merchant's stock)
+			std::uint32_t             seed = 0;
+			RE::FormID                where = 0;      // the container (or dropped reference) it was last put in
+			float                     madeDay = 0.0f;
+			std::vector<std::uint8_t> state;
+		};
+
+		std::mutex                          g_mtx;  // guards the slots, the placed map and the stock days
+		std::array<Slot, EspIds::kSlots>    g_slots;
+		std::unordered_map<RE::FormID, int> g_placed;  // box or frame in the world -> slot
+		std::unordered_map<RE::FormID, float> g_stocked;  // merchant chest -> the day it last got puzzles
+
+		std::array<RE::TESObjectBOOK*, EspIds::kSlots> g_books{};
+		RE::TESBoundObject*                            g_box = nullptr;
+		RE::TESBoundObject*                            g_frame[2]{};
+		RE::BGSKeyword*                                g_clutter = nullptr;
+		RE::BGSKeyword*                                g_npc = nullptr;
+		std::mt19937                                   g_rng{ std::random_device{}() };
+
+		float Today()
+		{
+			auto* cal = RE::Calendar::GetSingleton();
+			return cal ? cal->GetDaysPassed() : 0.0f;
+		}
+
+		std::string NewId()
+		{
+			static std::atomic<std::uint32_t> counter{ 0 };
+			SYSTEMTIME                        st{};
+			::GetLocalTime(&st);
+			const auto salt = (::GetTickCount() ^ (++counter * 2654435761u)) & 0xFFFF;
+			return fmt::format("{:04}{:02}{:02}_{:02}{:02}{:02}_{:04x}", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, salt);
+		}
+
+		std::string LidDds(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_lid.dds"; }
+		std::string FrameDds(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_frame.dds"; }
+
+		int PiecesOf(const Slot& a_s)
+		{
+			return a_s.known && a_s.cols > 0 ? a_s.cols * a_s.rows : Config::Get().pieces[std::clamp(a_s.size, 0, 3)];
+		}
+
+		void Give(RE::TESBoundObject* a_form)
+		{
+			if (auto* player = RE::PlayerCharacter::GetSingleton(); player && a_form) {
+				player->AddObjectToContainer(a_form, nullptr, 1, nullptr);
+			}
+		}
+
+		std::int32_t CountIn(RE::TESObjectREFR* a_ref, RE::TESBoundObject* a_item)
+		{
+			if (!a_ref || !a_item) {
+				return 0;
+			}
+			const auto counts = a_ref->GetInventoryCounts([a_item](RE::TESBoundObject& a_obj) { return &a_obj == a_item; });
+			const auto it = counts.find(a_item);
+			return it != counts.end() ? it->second : 0;
+		}
+
+		void Take(RE::TESObjectREFR* a_from, RE::TESBoundObject* a_form)
+		{
+			if (a_from && a_form && CountIn(a_from, a_form) > 0) {
+				a_from->RemoveItem(a_form, 1, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+			}
+		}
+
+		void DeleteRef(RE::TESObjectREFR* a_ref)
+		{
+			if (!a_ref) {
+				return;
+			}
+			Art::Forget(a_ref->GetFormID());
+			a_ref->Disable();
+			a_ref->SetDelete(true);
+		}
+
+		// The item carries the puzzle's name, worth and look. Main thread.
+		void NameBook(int a_slot)
+		{
+			auto* book = g_books[a_slot];
+			if (!book) {
+				return;
+			}
+			std::string name = "Jigsaw Puzzle";
+			std::uint32_t value = 60;
+			bool          finished = false;
+			{
+				std::lock_guard lk(g_mtx);
+				const auto&     s = g_slots[a_slot];
+				if (s.used) {
+					finished = s.finished;
+					static constexpr std::uint32_t kValue[4] = { 30, 60, 120, 220 };
+					value = kValue[std::clamp(s.size, 0, 3)] * (finished ? 2 : 1);
+					name = finished ? fmt::format("Framed Puzzle: {}", s.title) : fmt::format("Puzzle: {} ({} pieces)", s.title, PiecesOf(s));
+				}
+			}
+			book->fullName = name.c_str();
+			book->value = value;
+			book->SetModel(finished ? kFrameItemModel : kBoxItemModel);
+		}
+
+		void DeleteFilesLater(std::string a_id)
+		{
+			if (a_id.empty()) {
+				return;
+			}
+			std::thread([a_id] {
+				std::this_thread::sleep_for(std::chrono::seconds(5));
+				std::error_code ec;
+				for (const auto& f : { LidDds(a_id), FrameDds(a_id), Art::NormalPath(FrameDds(a_id)) }) {
+					fs::remove(Art::DataPath(f), ec);
+				}
+			}).detach();
+		}
+
+		// ------------------------------------------------------------------ textures (worker threads)
+		// The lid: the picture as box art, in a dark card border with a gold line
+		void MakeLid(int a_slot, std::string a_id, std::string a_file)
+		{
+			std::thread([a_slot, a_id, a_file] {
+				Pictures::Loaded pic;
+				std::string      err;
+				if (!Pictures::Load(a_file, 512, pic, err)) {
+					spdlog::error("Puzzle {}: can't read its picture {}: {}", a_slot + 1, a_file, err);
+					return;
+				}
+				// the lid is 4:3 lying: a standing picture sits in the middle of it
+				constexpr int W = 512, H = 384;
+				std::vector<std::uint8_t> lid(static_cast<std::size_t>(W) * H * 4);
+				for (std::size_t i = 0; i < lid.size(); i += 4) {
+					lid[i] = 20, lid[i + 1] = 34, lid[i + 2] = 52, lid[i + 3] = 255;
+				}
+				const int margin = 16;
+				const int ph = H - 2 * margin;
+				const int pw = pic.portrait ? ph * 3 / 4 : W - 2 * margin;
+				std::vector<std::uint8_t> fitted;
+				if (!Dds::FitPixels(pic.rgba.data(), pic.w, pic.h, pw, ph, fitted)) {
+					return;
+				}
+				const int x0 = (W - pw) / 2, y0 = margin;
+				for (int y = 0; y < ph; ++y) {
+					std::memcpy(&lid[(static_cast<std::size_t>(y0 + y) * W + x0) * 4], &fitted[static_cast<std::size_t>(y) * pw * 4], static_cast<std::size_t>(pw) * 4);
+				}
+				// the gold line round it
+				auto put = [&](int x, int y) {
+					if (x >= 0 && y >= 0 && x < W && y < H) {
+						auto* p = &lid[(static_cast<std::size_t>(y) * W + x) * 4];
+						p[0] = 212, p[1] = 172, p[2] = 84;
+					}
+				};
+				for (int k = 0; k < 2; ++k) {
+					for (int x = x0 - 4 - k; x <= x0 + pw + 3 + k; ++x) {
+						put(x, y0 - 4 - k);
+						put(x, y0 + ph + 3 + k);
+					}
+					for (int y = y0 - 4 - k; y <= y0 + ph + 3 + k; ++y) {
+						put(x0 - 4 - k, y);
+						put(x0 + pw + 3 + k, y);
+					}
+				}
+				const auto dds = LidDds(a_id);
+				if (!Dds::ConvertPixels(lid.data(), W, H, W, H, Art::DataPath(dds), err)) {
+					spdlog::error("Puzzle {}: can't write {}: {}", a_slot + 1, dds, err);
+					return;
+				}
+				// the picture's shape, now it's known
+				SKSE::GetTaskInterface()->AddTask([a_slot, a_id, portrait = pic.portrait, dds] {
+					bool rename = false;
+					{
+						std::lock_guard lk(g_mtx);
+						auto&           s = g_slots[a_slot];
+						if (!s.used || s.id != a_id) {
+							return;
+						}
+						if (!s.known) {
+							s.known = true;
+							s.portrait = portrait;
+							jig::GridFor(Config::Get().pieces[std::clamp(s.size, 0, 3)], portrait ? 0.75f : 4.0f / 3.0f, s.cols, s.rows);
+							rename = true;
+						}
+					}
+					if (rename) {
+						NameBook(a_slot);
+					}
+					Art::Refresh(dds);
+				});
+			}).detach();
+		}
+
+		// The framed puzzle: the picture with its seams pressed in (shaded in the colour, grooves in the normal map), so
+		// it still looks like a jigsaw on the wall
+		bool MakeFrame(const Slot& a_s, std::string& a_err)
+		{
+			Pictures::Loaded pic;
+			if (!Pictures::Load(a_s.picture, 1024, pic, a_err)) {
+				return false;
+			}
+			const int   W = pic.w, H = pic.h;
+			const float boardW = pic.portrait ? 750.0f : 1000.0f, boardH = pic.portrait ? 1000.0f : 750.0f;
+			jig::Puzzle pz;
+			int         cols = a_s.cols, rows = a_s.rows;
+			if (cols <= 0 || rows <= 0) {
+				jig::GridFor(Config::Get().pieces[std::clamp(a_s.size, 0, 3)], boardW / boardH, cols, rows);
+			}
+			pz.Cut(cols, rows, boardW, boardH, a_s.seed);
+			const float sx = W / boardW, sy = H / boardH;
+			// the height: 1 on a piece, down to 0 in a seam
+			std::vector<float> height(static_cast<std::size_t>(W) * H, 1.0f);
+			const float        r = (std::max)(1.6f, W / 560.0f);
+			auto               groove = [&](float ax, float ay, float bx, float by) {
+				const int   x0 = (std::max)(0, static_cast<int>(std::floor((std::min)(ax, bx) - r - 1)));
+				const int   x1 = (std::min)(W - 1, static_cast<int>(std::ceil((std::max)(ax, bx) + r + 1)));
+				const int   y0 = (std::max)(0, static_cast<int>(std::floor((std::min)(ay, by) - r - 1)));
+				const int   y1 = (std::min)(H - 1, static_cast<int>(std::ceil((std::max)(ay, by) + r + 1)));
+				const float dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+				for (int y = y0; y <= y1; ++y) {
+					for (int x = x0; x <= x1; ++x) {
+						const float px = x + 0.5f, py = y + 0.5f;
+						float       t = len2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0.0f;
+						t = std::clamp(t, 0.0f, 1.0f);
+						const float qx = ax + dx * t - px, qy = ay + dy * t - py;
+						const float d = std::sqrt(qx * qx + qy * qy) / r;
+						if (d < 1.0f) {
+							const float v = d * d * (3 - 2 * d);  // smooth
+							auto&       h = height[static_cast<std::size_t>(y) * W + x];
+							h = (std::min)(h, v);
+						}
+					}
+				}
+			};
+			for (std::size_t i = 0; i < pz.Pieces().size(); ++i) {
+				const auto& p = pz.Pieces()[i];
+				const auto& o = p.outline;
+				for (std::size_t k = 0; k < o.size(); ++k) {
+					const auto& a = o[k];
+					const auto& b = o[(k + 1) % o.size()];
+					const float ax = (a.x + p.home.x) * sx, ay = (a.y + p.home.y) * sy, bx = (b.x + p.home.x) * sx, by = (b.y + p.home.y) * sy;
+					// (the picture's own border isn't cut)
+					const bool border = (std::fabs(ax - bx) < 0.01f && (ax < 0.5f || ax > W - 0.5f)) || (std::fabs(ay - by) < 0.01f && (ay < 0.5f || ay > H - 0.5f));
+					if (!border) {
+						groove(ax, ay, bx, by);
+					}
+				}
+			}
+			// each piece a hair lighter or darker than the next, as card pressed into a frame is
+			std::vector<std::uint8_t> normal(static_cast<std::size_t>(W) * H * 4);
+			std::vector<std::uint8_t> colour = pic.rgba;
+			jig::Rng                  rng(a_s.seed ^ 0x5EA5u);
+			std::vector<float>        tint(pz.Pieces().size());
+			for (auto& t : tint) {
+				t = rng.Uniform(-0.025f, 0.025f);
+			}
+			const float strength = 2.2f;
+			for (int y = 0; y < H; ++y) {
+				const int row = (std::min)(rows - 1, static_cast<int>(y / (H / static_cast<float>(rows))));
+				for (int x = 0; x < W; ++x) {
+					const std::size_t i = static_cast<std::size_t>(y) * W + x;
+					const float       h = height[i];
+					const int         col = (std::min)(cols - 1, static_cast<int>(x / (W / static_cast<float>(cols))));
+					const float       shade = (0.62f + 0.38f * h) * (1.0f + tint[static_cast<std::size_t>(row) * cols + col]);
+					for (int c = 0; c < 3; ++c) {
+						colour[i * 4 + c] = static_cast<std::uint8_t>(std::clamp(colour[i * 4 + c] * shade, 0.0f, 255.0f));
+					}
+					const float hl = height[static_cast<std::size_t>(y) * W + (std::max)(0, x - 1)];
+					const float hr = height[static_cast<std::size_t>(y) * W + (std::min)(W - 1, x + 1)];
+					const float hu = height[static_cast<std::size_t>((std::max)(0, y - 1)) * W + x];
+					const float hd = height[static_cast<std::size_t>((std::min)(H - 1, y + 1)) * W + x];
+					float       nx = -(hr - hl) * strength, ny = (hd - hu) * strength, nz = 1.0f;
+					const float l = std::sqrt(nx * nx + ny * ny + nz * nz);
+					nx /= l, ny /= l, nz /= l;
+					normal[i * 4 + 0] = static_cast<std::uint8_t>((nx * 0.5f + 0.5f) * 255.0f);
+					normal[i * 4 + 1] = static_cast<std::uint8_t>((ny * 0.5f + 0.5f) * 255.0f);
+					normal[i * 4 + 2] = static_cast<std::uint8_t>((nz * 0.5f + 0.5f) * 255.0f);
+					normal[i * 4 + 3] = static_cast<std::uint8_t>(40 + 50 * h);  // a little shine on the card, none in the seams
+				}
+			}
+			const auto dds = FrameDds(a_s.id);
+			return Dds::ConvertNormalMap(normal.data(), W, H, W, H, Art::DataPath(Art::NormalPath(dds)), a_err) &&
+			       Dds::ConvertPixels(colour.data(), W, H, W, H, Art::DataPath(dds), a_err);
+		}
+
+		void EnsureTextures(int a_slot)
+		{
+			Slot s;
+			{
+				std::lock_guard lk(g_mtx);
+				s = g_slots[a_slot];
+			}
+			if (!s.used) {
+				return;
+			}
+			std::error_code ec;
+			if (!fs::exists(Art::DataPath(LidDds(s.id)), ec) || !s.known) {
+				MakeLid(a_slot, s.id, s.picture);
+			}
+			if (s.finished && !fs::exists(Art::DataPath(FrameDds(s.id)), ec)) {
+				std::thread([s] {
+					std::string err;
+					if (MakeFrame(s, err)) {
+						Art::Refresh(FrameDds(s.id));
+					} else {
+						spdlog::error("Puzzle {}: its framed picture couldn't be made: {}", s.title, err);
+					}
+				}).detach();
+			}
+		}
+
+		// ------------------------------------------------------------------ new puzzles
+		void Free(int a_slot)  // g_mtx held
+		{
+			auto& s = g_slots[a_slot];
+			DeleteFilesLater(s.id);
+			s = Slot{};
+		}
+
+		// A free slot, or (none free) the oldest puzzle nobody's had, taken back from wherever it is. Main thread.
+		int FreeSlot()
+		{
+			std::lock_guard lk(g_mtx);
+			for (int i = 0; i < EspIds::kSlots; ++i) {
+				if (!g_slots[i].used && g_books[i]) {
+					return i;
+				}
+			}
+			int   oldest = -1;
+			float day = 1e30f;
+			for (int i = 0; i < EspIds::kSlots; ++i) {
+				const auto& s = g_slots[i];
+				const bool  placed = std::any_of(g_placed.begin(), g_placed.end(), [i](const auto& e) { return e.second == i; });
+				if (s.used && !s.owned && !placed && s.madeDay < day) {
+					day = s.madeDay;
+					oldest = i;
+				}
+			}
+			if (oldest < 0) {
+				return -1;
+			}
+			auto& s = g_slots[oldest];
+			if (auto* holder = s.where ? RE::TESForm::LookupByID<RE::TESObjectREFR>(s.where) : nullptr) {
+				if (holder->GetBaseObject() == g_books[oldest]) {
+					holder->Disable();  // lying on the ground
+					holder->SetDelete(true);
+				} else {
+					while (CountIn(holder, g_books[oldest]) > 0) {
+						holder->RemoveItem(g_books[oldest], CountIn(holder, g_books[oldest]), RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+					}
+				}
+			}
+			spdlog::info("Puzzle {} ({}) taken back for a new one", oldest + 1, s.title);
+			Free(oldest);
+			return oldest;
+		}
+
+		// A new puzzle of a picture nobody has yet if there is one. Main thread. -1 if there's no picture or no slot.
+		int NewPuzzle(RE::FormID a_where)
+		{
+			auto pictures = Pictures::List();
+			if (pictures.empty()) {
+				static bool s_told = false;
+				if (!s_told) {
+					s_told = true;
+					spdlog::warn("No pictures in {}: no puzzles can be made (put some there, or take screenshots with the screenshot key)",
+						Art::ToUtf8(Pictures::Folder()));
+				}
+				return -1;
+			}
+			const int slot = FreeSlot();
+			if (slot < 0) {
+				spdlog::info("All {} puzzle slots are in use", EspIds::kSlots);
+				return -1;
+			}
+			std::vector<const Pictures::Entry*> fresh;
+			{
+				std::lock_guard lk(g_mtx);
+				for (const auto& p : pictures) {
+					const bool taken = std::any_of(g_slots.begin(), g_slots.end(), [&](const Slot& s) { return s.used && _stricmp(s.picture.c_str(), p.file.c_str()) == 0; });
+					if (!taken) {
+						fresh.push_back(&p);
+					}
+				}
+			}
+			const auto& pick = fresh.empty() ? pictures[std::uniform_int_distribution<std::size_t>(0, pictures.size() - 1)(g_rng)] :
+			                                   *fresh[std::uniform_int_distribution<std::size_t>(0, fresh.size() - 1)(g_rng)];
+			// mostly medium; extra large is rarer
+			const int roll = std::uniform_int_distribution<int>(0, 99)(g_rng);
+			const int size = roll < 25 ? 0 : roll < 62 ? 1 : roll < 87 ? 2 : 3;
+			Slot      s;
+			s.used = true;
+			s.id = NewId();
+			s.picture = pick.file;
+			s.title = pick.title;
+			s.size = size;
+			s.seed = g_rng();
+			s.where = a_where;
+			s.madeDay = Today();
+			{
+				std::lock_guard lk(g_mtx);
+				g_slots[slot] = s;
+			}
+			NameBook(slot);
+			MakeLid(slot, s.id, s.picture);
+			spdlog::info("New puzzle {}: \"{}\" ({}, {}), in {:08X}", slot + 1, s.title, Config::SizeName(size), s.picture, a_where);
+			return slot;
+		}
+
+		// ------------------------------------------------------------------ merchants and loot
+		bool SellsPuzzles(RE::TESFaction* a_vendor)
+		{
+			if (!a_vendor || !a_vendor->vendorData.merchantContainer) {
+				return false;
+			}
+			const auto& vd = a_vendor->vendorData;
+			const bool  listed = vd.vendorSellBuyList && g_clutter && vd.vendorSellBuyList->HasForm(g_clutter);
+			return vd.vendorValues.notBuySell ? !listed : listed;  // "everything not in the list" or "what's in it"
+		}
+
+		void Restock(RE::Actor* a_merchant)
+		{
+			const auto& cfg = Config::Get();
+			auto*       faction = a_merchant ? a_merchant->GetVendorFaction() : nullptr;
+			if (!cfg.shops || cfg.perShop <= 0 || !SellsPuzzles(faction)) {
+				return;
+			}
+			auto*            chest = faction->vendorData.merchantContainer;
+			const RE::FormID chestId = chest->GetFormID();
+			const float      today = Today();
+			{
+				std::lock_guard lk(g_mtx);
+				const auto      it = g_stocked.find(chestId);
+				if (it != g_stocked.end() && today - it->second < cfg.restockDays) {
+					return;
+				}
+				g_stocked[chestId] = today;
+			}
+			// what's left of the last lot goes; a new lot comes in
+			std::vector<int> old;
+			{
+				std::lock_guard lk(g_mtx);
+				for (int i = 0; i < EspIds::kSlots; ++i) {
+					if (g_slots[i].used && !g_slots[i].owned && g_slots[i].where == chestId) {
+						old.push_back(i);
+					}
+				}
+			}
+			for (const int i : old) {
+				while (CountIn(chest, g_books[i]) > 0) {
+					chest->RemoveItem(g_books[i], CountIn(chest, g_books[i]), RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+				}
+				std::lock_guard lk(g_mtx);
+				Free(i);
+			}
+			const int n = std::uniform_int_distribution<int>(1, cfg.perShop)(g_rng);
+			int       made = 0;
+			for (int k = 0; k < n; ++k) {
+				const int slot = NewPuzzle(chestId);
+				if (slot < 0) {
+					break;
+				}
+				chest->AddObjectToContainer(g_books[slot], nullptr, 1, nullptr);
+				++made;
+			}
+			spdlog::info("{} has {} new puzzle(s) for sale (chest {:08X})", a_merchant->GetDisplayFullName(), made, chestId);
+		}
+
+		void MaybeLoot(RE::Actor* a_dead)
+		{
+			const float chance = Config::Get().lootChance;
+			if (!a_dead || chance <= 0.0f || a_dead == RE::PlayerCharacter::GetSingleton() || a_dead->IsChild() || (g_npc && !a_dead->HasKeyword(g_npc))) {
+				return;
+			}
+			if (std::uniform_real_distribution<float>(0.0f, 1.0f)(g_rng) >= chance) {
+				return;
+			}
+			const int slot = NewPuzzle(a_dead->GetFormID());
+			if (slot >= 0) {
+				a_dead->AddObjectToContainer(g_books[slot], nullptr, 1, nullptr);
+				spdlog::info("{} was carrying puzzle {}", a_dead->GetDisplayFullName(), slot + 1);
+			}
+		}
+
+		// ------------------------------------------------------------------ events
+		class EventSink final :
+			public RE::BSTEventSink<RE::MenuOpenCloseEvent>,
+			public RE::BSTEventSink<RE::TESActivateEvent>,
+			public RE::BSTEventSink<RE::TESContainerChangedEvent>,
+			public RE::BSTEventSink<RE::TESDeathEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+			{
+				if (!a_event || !a_event->opening) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				const std::string_view name(a_event->menuName.c_str());
+				if (name == RE::LoadingMenu::MENU_NAME) {
+					Place::Cancel(false);
+				} else if (name == RE::DialogueMenu::MENU_NAME) {
+					// a merchant: puzzles for sale (before the trade's list is made)
+					SKSE::GetTaskInterface()->AddTask([] {
+						auto* mtm = RE::MenuTopicManager::GetSingleton();
+						auto  ref = mtm ? mtm->speaker.get() : RE::NiPointer<RE::TESObjectREFR>{};
+						if (auto* actor = ref ? ref->As<RE::Actor>() : nullptr) {
+							Restock(actor);
+						}
+					});
+				} else if (name == RE::BookMenu::MENU_NAME) {
+					// "reading" a puzzle: the book closes (and the inventory behind it) and it's set down, or hung
+					const int slot = SlotOf(RE::BookMenu::GetTargetForm());
+					if (slot < 0) {
+						return RE::BSEventNotifyControl::kContinue;
+					}
+					const bool inWorld = RE::BookMenu::GetTargetReference() != nullptr;
+					if (auto* q = RE::UIMessageQueue::GetSingleton()) {
+						q->AddMessage(RE::BookMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+						if (!inWorld) {
+							q->AddMessage(RE::InventoryMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+							q->AddMessage(RE::FavoritesMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+							q->AddMessage(RE::TweenMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+						}
+					}
+					if (inWorld) {
+						Art::Notify("Pick it up first, then use it from your inventory");
+						return RE::BSEventNotifyControl::kContinue;
+					}
+					SKSE::GetTaskInterface()->AddTask([slot] {
+						if (Place::IsPlacing()) {
+							Place::Cancel(false);
+						}
+						View v;
+						if (!Get(slot, v)) {
+							Art::Notify("This box is empty");
+							return;
+						}
+						if (v.finished) {
+							Place::BeginFrame(slot);
+						} else {
+							Place::BeginBox(slot);
+						}
+					});
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent* a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
+			{
+				if (!a_event || !a_event->objectActivated || !a_event->actionRef || a_event->actionRef.get() != RE::PlayerCharacter::GetSingleton()) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				auto  target = a_event->objectActivated;
+				auto* base = target->GetBaseObject();
+				if (!base || (base != g_box && !IsFrameForm(base))) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				int slot = -1;
+				{
+					std::lock_guard lk(g_mtx);
+					if (const auto it = g_placed.find(target->GetFormID()); it != g_placed.end()) {
+						slot = it->second;
+					}
+				}
+				if (slot < 0) {
+					Art::Notify(base == g_box ? "The box is empty" : "There's nothing in the frame");
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				const auto handle = target->GetHandle();
+				const bool box = base == g_box;
+				SKSE::GetTaskInterface()->AddTask([slot, handle, box] {
+					if (Place::IsPlacing()) {
+						return;
+					}
+					if (box) {
+						Table::Open(slot, handle);
+					} else {
+						Table::OpenFrame(slot, handle);
+					}
+				});
+				return RE::BSEventNotifyControl::kContinue;
+			}
+
+			// Follows each puzzle item: with the player, in a container, dropped, sold
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent* a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override
+			{
+				if (!a_event) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				const int slot = SlotOf(RE::TESForm::LookupByID(a_event->baseObj));
+				if (slot < 0) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				auto*      ui = RE::UI::GetSingleton();
+				const bool barter = ui && ui->IsMenuOpen(RE::BarterMenu::MENU_NAME);
+				const auto oldC = a_event->oldContainer, newC = a_event->newContainer;
+				auto       dropped = newC == 0 ? a_event->reference.get() : RE::NiPointer<RE::TESObjectREFR>{};
+				std::lock_guard lk(g_mtx);
+				auto&           s = g_slots[slot];
+				if (!s.used) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				if (newC == kPlayerID) {
+					s.owned = true;
+					s.where = kPlayerID;
+				} else if (oldC == kPlayerID && barter && newC != 0) {
+					s.owned = false;  // sold: the merchant's again (a new lot can replace it)
+					s.where = newC;
+				} else if (newC != 0) {
+					s.where = newC;
+				} else if (dropped) {
+					s.where = dropped->GetFormID();
+				} else if (oldC == kPlayerID) {
+					s.where = 0;  // (set down: it's a box in the world now)
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESDeathEvent* a_event, RE::BSTEventSource<RE::TESDeathEvent>*) override
+			{
+				if (!a_event || !a_event->dead || !a_event->actorDying) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				const auto handle = a_event->actorDying->GetHandle();
+				SKSE::GetTaskInterface()->AddTask([handle] {
+					if (auto ref = handle.get()) {
+						MaybeLoot(ref->As<RE::Actor>());
+					}
+				});
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		EventSink g_sink;
+
+		void WriteString(SKSE::SerializationInterface* a_intfc, const std::string& a_s)
+		{
+			const auto n = static_cast<std::uint32_t>(a_s.size());
+			a_intfc->WriteRecordData(n);
+			if (n) {
+				a_intfc->WriteRecordData(a_s.data(), n);
+			}
+		}
+
+		bool ReadString(SKSE::SerializationInterface* a_intfc, std::string& a_s)
+		{
+			std::uint32_t n = 0;
+			if (a_intfc->ReadRecordData(n) != sizeof(n) || n > (1u << 20)) {
+				return false;
+			}
+			a_s.resize(n);
+			return n == 0 || a_intfc->ReadRecordData(a_s.data(), n) == n;
+		}
+	}
+
+	int View::Pieces() const { return known && cols > 0 ? cols * rows : Config::Get().pieces[std::clamp(size, 0, 3)]; }
+
+	bool Init()
+	{
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		if (!dh) {
+			return false;
+		}
+		g_box = dh->LookupForm<RE::TESObjectACTI>(EspIds::kBox, EspIds::kPlugin);
+		for (int i = 0; i < 2; ++i) {
+			g_frame[i] = dh->LookupForm<RE::TESObjectACTI>(EspIds::kFrame[i], EspIds::kPlugin);
+		}
+		int books = 0;
+		for (int i = 0; i < EspIds::kSlots; ++i) {
+			g_books[i] = dh->LookupForm<RE::TESObjectBOOK>(EspIds::kSlotFirst + i, EspIds::kPlugin);
+			books += g_books[i] ? 1 : 0;
+		}
+		g_clutter = RE::TESForm::LookupByID<RE::BGSKeyword>(kVendorItemClutter);
+		for (auto* kw : dh->GetFormArray<RE::BGSKeyword>()) {
+			if (kw && _stricmp(kw->GetFormEditorID(), "ActorTypeNPC") == 0) {
+				g_npc = kw;
+				break;
+			}
+		}
+		if (!g_npc) {
+			g_npc = RE::TESForm::LookupByID<RE::BGSKeyword>(0x00013794);
+		}
+		spdlog::info("Forms: box {}, frames {}/{}, puzzle items {}/{}, clutter keyword {}, NPC keyword {}", g_box != nullptr, g_frame[0] != nullptr,
+			g_frame[1] != nullptr, books, EspIds::kSlots, g_clutter != nullptr, g_npc != nullptr);
+		if (auto* ui = RE::UI::GetSingleton()) {
+			ui->AddEventSink<RE::MenuOpenCloseEvent>(&g_sink);
+		}
+		if (auto* events = RE::ScriptEventSourceHolder::GetSingleton()) {
+			events->AddEventSink<RE::TESActivateEvent>(&g_sink);
+			events->AddEventSink<RE::TESContainerChangedEvent>(&g_sink);
+			events->AddEventSink<RE::TESDeathEvent>(&g_sink);
+		}
+		std::error_code ec;
+		fs::create_directories(Pictures::ScreenshotFolder(), ec);
+		fs::create_directories(Art::DataPath("textures\\Hearthpuzzle\\Made"), ec);
+		spdlog::info("Pictures: {} in {}", Pictures::List().size(), Art::ToUtf8(Pictures::Folder()));
+		return g_box && g_frame[0] && g_frame[1] && books == EspIds::kSlots;
+	}
+
+	void OnGameLoaded()
+	{
+		std::vector<std::pair<RE::FormID, int>> placed;
+		{
+			std::lock_guard lk(g_mtx);
+			placed.assign(g_placed.begin(), g_placed.end());
+		}
+		for (int i = 0; i < EspIds::kSlots; ++i) {
+			NameBook(i);
+			EnsureTextures(i);
+		}
+		for (const auto& [id, slot] : placed) {
+			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+			if (!ref) {
+				continue;
+			}
+			View v;
+			if (!Get(slot, v)) {
+				continue;
+			}
+			if (ref->GetBaseObject() == g_box) {
+				Art::Show(id, v.lidDds, Art::kLidShape);
+			} else {
+				Art::Show(id, v.frameDds, Art::kPictureShape);
+			}
+		}
+		int used = 0;
+		for (const auto& s : g_slots) {
+			used += s.used ? 1 : 0;
+		}
+		spdlog::info("Game loaded: {} puzzle(s), {} in the world", used, placed.size());
+	}
+
+	void Tick() { Art::Tick(); }
+
+	bool Get(int a_slot, View& a_out)
+	{
+		if (a_slot < 0 || a_slot >= EspIds::kSlots) {
+			return false;
+		}
+		std::lock_guard lk(g_mtx);
+		const auto&     s = g_slots[a_slot];
+		if (!s.used) {
+			return false;
+		}
+		a_out.slot = a_slot;
+		a_out.id = s.id;
+		a_out.picture = s.picture;
+		a_out.title = s.title;
+		a_out.size = s.size;
+		a_out.cols = s.cols;
+		a_out.rows = s.rows;
+		a_out.portrait = s.portrait;
+		a_out.known = s.known;
+		a_out.seed = s.seed;
+		a_out.state = s.state;
+		a_out.finished = s.finished;
+		a_out.lidDds = LidDds(s.id);
+		a_out.frameDds = FrameDds(s.id);
+		return true;
+	}
+
+	int SlotOf(const RE::TESForm* a_book)
+	{
+		if (!a_book) {
+			return -1;
+		}
+		for (int i = 0; i < EspIds::kSlots; ++i) {
+			if (g_books[i] == a_book) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	RE::TESBoundObject* BoxForm() { return g_box; }
+	RE::TESBoundObject* FrameForm(bool a_portrait) { return g_frame[a_portrait ? 1 : 0]; }
+	bool                IsFrameForm(const RE::TESForm* a_base) { return a_base && (a_base == g_frame[0] || a_base == g_frame[1]); }
+
+	void BoxPlaced(int a_slot, RE::TESObjectREFR* a_ref)
+	{
+		if (!a_ref || a_slot < 0) {
+			return;
+		}
+		{
+			std::lock_guard lk(g_mtx);
+			g_placed[a_ref->GetFormID()] = a_slot;
+			g_slots[a_slot].owned = true;
+		}
+		Take(RE::PlayerCharacter::GetSingleton(), g_books[a_slot]);
+		View v;
+		if (Get(a_slot, v)) {
+			Art::Show(a_ref->GetFormID(), v.lidDds, Art::kLidShape);
+			Art::Notify(fmt::format("\"{}\" set down - open the box to play", v.title));
+		}
+	}
+
+	void FramePlaced(int a_slot, RE::TESObjectREFR* a_ref, RE::ObjectRefHandle a_moved)
+	{
+		if (!a_ref || a_slot < 0) {
+			return;
+		}
+		auto old = a_moved.get();
+		{
+			std::lock_guard lk(g_mtx);
+			g_placed[a_ref->GetFormID()] = a_slot;
+			if (old) {
+				g_placed.erase(old->GetFormID());
+			}
+		}
+		if (old) {
+			DeleteRef(old.get());
+		} else {
+			Take(RE::PlayerCharacter::GetSingleton(), g_books[a_slot]);
+		}
+		View v;
+		if (Get(a_slot, v)) {
+			Art::Show(a_ref->GetFormID(), v.frameDds, Art::kPictureShape);
+			Art::Notify(fmt::format("\"{}\" hung", v.title));
+		}
+	}
+
+	void SaveProgress(int a_slot, std::vector<std::uint8_t> a_state, int a_cols, int a_rows, bool a_portrait)
+	{
+		if (a_slot < 0 || a_slot >= EspIds::kSlots) {
+			return;
+		}
+		std::lock_guard lk(g_mtx);
+		auto&           s = g_slots[a_slot];
+		if (!s.used) {
+			return;
+		}
+		s.state = std::move(a_state);
+		s.cols = a_cols;
+		s.rows = a_rows;
+		s.portrait = a_portrait;
+		s.known = true;
+	}
+
+	void PackUp(int a_slot, RE::ObjectRefHandle a_box)
+	{
+		SKSE::GetTaskInterface()->AddTask([a_slot, a_box] {
+			auto ref = a_box.get();
+			if (ref) {
+				{
+					std::lock_guard lk(g_mtx);
+					g_placed.erase(ref->GetFormID());
+				}
+				DeleteRef(ref.get());
+			}
+			NameBook(a_slot);
+			Give(g_books[a_slot]);
+			View v;
+			if (Get(a_slot, v)) {
+				Art::Notify(fmt::format("\"{}\" packed away", v.title));
+			}
+		});
+	}
+
+	void Finish(int a_slot, RE::ObjectRefHandle a_box)
+	{
+		Slot s;
+		{
+			std::lock_guard lk(g_mtx);
+			s = g_slots[a_slot];
+		}
+		if (!s.used) {
+			return;
+		}
+		Art::Notify(fmt::format("\"{}\" finished! It's being framed...", s.title));
+		std::thread([a_slot, a_box, s] {
+			std::string err;
+			const bool  ok = MakeFrame(s, err);
+			if (!ok) {
+				spdlog::error("Puzzle {}: the framed picture couldn't be made: {}", s.title, err);
+			}
+			SKSE::GetTaskInterface()->AddTask([a_slot, a_box, title = s.title, id = s.id] {
+				{
+					std::lock_guard lk(g_mtx);
+					auto&           slot = g_slots[a_slot];
+					if (!slot.used || slot.id != id) {
+						return;
+					}
+					slot.finished = true;
+					slot.owned = true;
+				}
+				if (auto ref = a_box.get()) {
+					{
+						std::lock_guard lk(g_mtx);
+						g_placed.erase(ref->GetFormID());
+					}
+					DeleteRef(ref.get());
+				}
+				NameBook(a_slot);
+				Give(g_books[a_slot]);
+				Art::Refresh(FrameDds(id));
+				Art::Notify(fmt::format("\"{}\" is framed - use it from your inventory to hang it", title));
+			});
+		}).detach();
+	}
+
+	void TakeDown(int a_slot, RE::ObjectRefHandle a_frame)
+	{
+		SKSE::GetTaskInterface()->AddTask([a_slot, a_frame] {
+			if (auto ref = a_frame.get()) {
+				{
+					std::lock_guard lk(g_mtx);
+					g_placed.erase(ref->GetFormID());
+				}
+				DeleteRef(ref.get());
+			}
+			NameBook(a_slot);
+			Give(g_books[a_slot]);
+		});
+	}
+
+	// ------------------------------------------------------------------ co-save
+	void Save(SKSE::SerializationInterface* a_intfc)
+	{
+		Place::Save(a_intfc);
+		std::lock_guard lk(g_mtx);
+		if (a_intfc->OpenRecord(kRecordSlots, 1)) {
+			a_intfc->WriteRecordData(static_cast<std::uint32_t>(g_slots.size()));
+			for (const auto& s : g_slots) {
+				a_intfc->WriteRecordData(static_cast<std::uint8_t>(s.used));
+				WriteString(a_intfc, s.id);
+				WriteString(a_intfc, s.picture);
+				WriteString(a_intfc, s.title);
+				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.size));
+				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.cols));
+				a_intfc->WriteRecordData(static_cast<std::int32_t>(s.rows));
+				const std::uint8_t flags = (s.portrait ? 1 : 0) | (s.known ? 2 : 0) | (s.finished ? 4 : 0) | (s.owned ? 8 : 0);
+				a_intfc->WriteRecordData(flags);
+				a_intfc->WriteRecordData(s.seed);
+				a_intfc->WriteRecordData(s.where);
+				a_intfc->WriteRecordData(s.madeDay);
+				a_intfc->WriteRecordData(static_cast<std::uint32_t>(s.state.size()));
+				if (!s.state.empty()) {
+					a_intfc->WriteRecordData(s.state.data(), static_cast<std::uint32_t>(s.state.size()));
+				}
+			}
+		}
+		if (a_intfc->OpenRecord(kRecordPlaced, 1)) {
+			a_intfc->WriteRecordData(static_cast<std::uint32_t>(g_placed.size()));
+			for (const auto& [id, slot] : g_placed) {
+				a_intfc->WriteRecordData(id);
+				a_intfc->WriteRecordData(static_cast<std::int32_t>(slot));
+			}
+		}
+		if (a_intfc->OpenRecord(kRecordStock, 1)) {
+			a_intfc->WriteRecordData(static_cast<std::uint32_t>(g_stocked.size()));
+			for (const auto& [id, day] : g_stocked) {
+				a_intfc->WriteRecordData(id);
+				a_intfc->WriteRecordData(day);
+			}
+		}
+	}
+
+	void Load(SKSE::SerializationInterface* a_intfc)
+	{
+		std::uint32_t type = 0, version = 0, length = 0;
+		while (a_intfc->GetNextRecordInfo(type, version, length)) {
+			if (type == kRecordSlots && version == 1) {
+				std::uint32_t n = 0;
+				a_intfc->ReadRecordData(n);
+				std::lock_guard lk(g_mtx);
+				for (std::uint32_t i = 0; i < n; ++i) {
+					Slot          s;
+					std::uint8_t  used = 0, flags = 0;
+					std::int32_t  size = 1, cols = 0, rows = 0;
+					std::uint32_t stateLen = 0;
+					RE::FormID    where = 0;
+					if (a_intfc->ReadRecordData(used) != 1 || !ReadString(a_intfc, s.id) || !ReadString(a_intfc, s.picture) || !ReadString(a_intfc, s.title) ||
+						a_intfc->ReadRecordData(size) != 4 || a_intfc->ReadRecordData(cols) != 4 || a_intfc->ReadRecordData(rows) != 4 ||
+						a_intfc->ReadRecordData(flags) != 1 || a_intfc->ReadRecordData(s.seed) != 4 || a_intfc->ReadRecordData(where) != 4 ||
+						a_intfc->ReadRecordData(s.madeDay) != 4 || a_intfc->ReadRecordData(stateLen) != 4 || stateLen > (1u << 24)) {
+						spdlog::error("Co-save: the puzzles couldn't be read past {}", i);
+						break;
+					}
+					s.state.resize(stateLen);
+					if (stateLen && a_intfc->ReadRecordData(s.state.data(), stateLen) != stateLen) {
+						break;
+					}
+					s.used = used != 0;
+					s.size = std::clamp(size, 0, 3);
+					s.cols = cols;
+					s.rows = rows;
+					s.portrait = (flags & 1) != 0;
+					s.known = (flags & 2) != 0;
+					s.finished = (flags & 4) != 0;
+					s.owned = (flags & 8) != 0;
+					s.where = 0;
+					if (where == kPlayerID) {
+						s.where = kPlayerID;
+					} else if (where != 0) {
+						a_intfc->ResolveFormID(where, s.where);
+					}
+					if (i < g_slots.size()) {
+						g_slots[i] = std::move(s);
+					}
+				}
+			} else if (type == kRecordPlaced && version == 1) {
+				std::uint32_t n = 0;
+				a_intfc->ReadRecordData(n);
+				std::lock_guard lk(g_mtx);
+				for (std::uint32_t i = 0; i < n; ++i) {
+					RE::FormID   oldID = 0, newID = 0;
+					std::int32_t slot = -1;
+					if (a_intfc->ReadRecordData(oldID) != 4 || a_intfc->ReadRecordData(slot) != 4) {
+						break;
+					}
+					if (slot >= 0 && slot < EspIds::kSlots && a_intfc->ResolveFormID(oldID, newID)) {
+						g_placed[newID] = slot;
+					}
+				}
+			} else if (type == kRecordStock && version == 1) {
+				std::uint32_t n = 0;
+				a_intfc->ReadRecordData(n);
+				std::lock_guard lk(g_mtx);
+				for (std::uint32_t i = 0; i < n; ++i) {
+					RE::FormID oldID = 0, newID = 0;
+					float      day = 0.0f;
+					if (a_intfc->ReadRecordData(oldID) != 4 || a_intfc->ReadRecordData(day) != 4) {
+						break;
+					}
+					if (a_intfc->ResolveFormID(oldID, newID)) {
+						g_stocked[newID] = day;
+					}
+				}
+			} else {
+				Place::Load(a_intfc, type, version);
+			}
+		}
+	}
+
+	void Revert(SKSE::SerializationInterface*)
+	{
+		{
+			std::lock_guard lk(g_mtx);
+			g_slots = {};
+			g_placed.clear();
+			g_stocked.clear();
+		}
+		Art::ForgetAll();
+		Place::Revert();
+	}
+}

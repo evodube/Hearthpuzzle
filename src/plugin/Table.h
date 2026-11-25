@@ -1,0 +1,21 @@
+// Hearthpuzzle - jigsaw puzzles from your own pictures in Skyrim Special Edition.
+// Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
+#pragma once
+
+// The puzzle table: opening a box set down in the world pauses the game, blurs it, and lays the pieces out on a table
+// (as SkyrimYacht's dice table does). Drag pieces with the left mouse button: near their neighbours they snap
+// together, and a group moves as one. The right mouse button moves the table, the wheel zooms. Esc or Tab puts the
+// puzzle away as it is (it's kept with your save); finished, it's framed.
+// A framed puzzle on a wall opens a small window instead: take it down, or move it.
+namespace Table
+{
+	void Register();  // kDataLoaded: the menu
+	void Open(int a_slot, RE::ObjectRefHandle a_box);        // main thread
+	void OpenFrame(int a_slot, RE::ObjectRefHandle a_frame);  // main thread
+	bool IsOpen();
+
+	// Render thread (from the overlay)
+	void SetupUi(float a_screenH);
+	void DrawUi();
+	void Housekeeping();  // each Present, open or not (frees what the last table drew with)
+}
