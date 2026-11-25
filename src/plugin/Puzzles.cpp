@@ -21,6 +21,7 @@ namespace Puzzles
 		constexpr std::uint32_t kRecordSlots = 'SLOT';
 		constexpr std::uint32_t kRecordPlaced = 'PLAC';
 		constexpr std::uint32_t kRecordStock = 'STOK';
+		constexpr std::uint32_t kRecordUsed = 'USED';
 		constexpr RE::FormID    kPlayerID = 0x14;
 		constexpr RE::FormID    kVendorItemClutter = 0x000914E9;
 		constexpr const char*   kBoxItemModel = "Hearthpuzzle\\BoxItem.nif";
@@ -45,6 +46,15 @@ namespace Puzzles
 		std::array<Slot, EspIds::kSlots>    g_slots;
 		std::unordered_map<RE::FormID, int> g_placed;  // box or frame in the world -> slot
 		std::unordered_map<RE::FormID, float> g_stocked;  // merchant chest -> the day it last got puzzles
+		std::set<std::string>                 g_usedPictures;  // every picture a puzzle was ever made of (lower case): each makes one, once
+
+		std::string PictureKey(std::string a_file)
+		{
+			for (auto& c : a_file) {
+				c = c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			}
+			return a_file;
+		}
 
 		std::array<RE::TESObjectBOOK*, EspIds::kSlots> g_books{};
 		RE::TESBoundObject*                            g_box = nullptr;
@@ -177,6 +187,21 @@ namespace Puzzles
 			book->fullName = name.c_str();
 			book->value = value;
 			book->SetModel(finished ? kFrameItemModel : kBoxItemModel);
+		}
+
+		// A framed puzzle's box art isn't needed any more (it's never a box again): its lid texture goes
+		void DeleteLidLater(std::string a_id)
+		{
+			if (a_id.empty()) {
+				return;
+			}
+			std::thread([a_id] {
+				std::this_thread::sleep_for(std::chrono::seconds(5));  // (the box it was on is gone by then)
+				std::error_code ec;
+				if (fs::remove(Art::DataPath(LidDds(a_id)), ec)) {
+					spdlog::info("Puzzle {}: framed, its box art deleted", a_id);
+				}
+			}).detach();
 		}
 
 		void DeleteFilesLater(std::string a_id)
@@ -375,8 +400,10 @@ namespace Puzzles
 				return;
 			}
 			std::error_code ec;
-			if (!fs::exists(Art::DataPath(LidDds(s.id)), ec) || !s.known) {
+			if (!s.finished && (!fs::exists(Art::DataPath(LidDds(s.id)), ec) || !s.known)) {
 				MakeLid(a_slot, s.id, s.picture);
+			} else if (s.finished && fs::exists(Art::DataPath(LidDds(s.id)), ec)) {
+				DeleteLidLater(s.id);  // (framed before box art was cleared away)
 			}
 			if (s.finished && !fs::exists(Art::DataPath(FrameDds(s.id)), ec)) {
 				g_jobs.Run([s] {
@@ -458,8 +485,8 @@ namespace Puzzles
 			{
 				std::lock_guard lk(g_mtx);
 				for (const auto& p : pictures) {
-					const bool taken = std::any_of(g_slots.begin(), g_slots.end(), [&](const Slot& s) { return s.used && _stricmp(s.picture.c_str(), p.file.c_str()) == 0; });
-					if (!taken) {
+					// once only: a picture that's been a puzzle before (bought, looted, sold off, framed) never is again
+					if (!g_usedPictures.contains(PictureKey(p.file))) {
 						fresh.push_back(&p);
 					}
 				}
@@ -469,7 +496,7 @@ namespace Puzzles
 				static std::size_t s_told = 0;
 				if (s_told != pictures.size()) {
 					s_told = pictures.size();
-					spdlog::info("Every picture ({}) is already a puzzle: no new ones until more are added (or one's gone)", pictures.size());
+					spdlog::info("Every picture ({}) has been made a puzzle once already: no new ones until more are added", pictures.size());
 				}
 				return -1;
 			}
@@ -489,6 +516,7 @@ namespace Puzzles
 			{
 				std::lock_guard lk(g_mtx);
 				g_slots[slot] = s;
+				g_usedPictures.insert(PictureKey(s.picture));
 			}
 			NameBook(slot);
 			MakeLid(slot, s.id, s.picture);
@@ -1209,6 +1237,7 @@ namespace Puzzles
 				NameBook(a_slot);
 				Give(g_books[a_slot]);
 				Art::Refresh(FrameDds(id));
+				DeleteLidLater(id);
 				Art::Notify(fmt::format("\"{}\" is framed - use it from your inventory to hang it", title));
 			});
 		});
@@ -1262,6 +1291,12 @@ namespace Puzzles
 			for (const auto& [id, slot] : g_placed) {
 				a_intfc->WriteRecordData(id);
 				a_intfc->WriteRecordData(static_cast<std::int32_t>(slot));
+			}
+		}
+		if (a_intfc->OpenRecord(kRecordUsed, 1)) {
+			a_intfc->WriteRecordData(static_cast<std::uint32_t>(g_usedPictures.size()));
+			for (const auto& f : g_usedPictures) {
+				WriteString(a_intfc, f);
 			}
 		}
 		if (a_intfc->OpenRecord(kRecordStock, 1)) {
@@ -1333,6 +1368,17 @@ namespace Puzzles
 						g_placed[newID] = slot;
 					}
 				}
+			} else if (type == kRecordUsed && version == 1) {
+				std::uint32_t n = 0;
+				a_intfc->ReadRecordData(n);
+				std::lock_guard lk(g_mtx);
+				for (std::uint32_t i = 0; i < n; ++i) {
+					std::string f;
+					if (!ReadString(a_intfc, f)) {
+						break;
+					}
+					g_usedPictures.insert(PictureKey(std::move(f)));
+				}
 			} else if (type == kRecordStock && version == 1) {
 				std::uint32_t n = 0;
 				a_intfc->ReadRecordData(n);
@@ -1351,6 +1397,13 @@ namespace Puzzles
 				Place::Load(a_intfc, type, version);
 			}
 		}
+		// (a save from before pictures were used once only: what its puzzles are made of counts as used)
+		std::lock_guard lk(g_mtx);
+		for (const auto& s : g_slots) {
+			if (s.used && !s.picture.empty()) {
+				g_usedPictures.insert(PictureKey(s.picture));
+			}
+		}
 	}
 
 	void Revert(SKSE::SerializationInterface*)
@@ -1360,6 +1413,7 @@ namespace Puzzles
 			g_slots = {};
 			g_placed.clear();
 			g_stocked.clear();
+			g_usedPictures.clear();
 		}
 		Art::ForgetAll();
 		Place::Revert();
