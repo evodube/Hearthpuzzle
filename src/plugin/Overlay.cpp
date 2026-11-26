@@ -389,8 +389,14 @@ namespace Overlay
 					// the screenshot key, while playing
 					auto* b = e->AsButtonEvent();
 					const int key = Config::Get().screenshotKey;
-					if (b && b->IsDown() && key > 0 && e->GetDevice() == RE::INPUT_DEVICE::kKeyboard && static_cast<int>(b->GetIDCode()) == key && !OtherMenuOpen()) {
-						RequestScreenshot();
+					if (b && b->IsDown() && key > 0 && e->GetDevice() == RE::INPUT_DEVICE::kKeyboard && static_cast<int>(b->GetIDCode()) == key) {
+						// (said in the log either way: if a screenshot isn't taken, why)
+						if (OtherMenuOpen()) {
+							spdlog::info("Screenshot key pressed with a menu open: no screenshot");
+						} else {
+							spdlog::info("Screenshot key pressed");
+							RequestScreenshot();
+						}
 					}
 					continue;
 				}
