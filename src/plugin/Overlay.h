@@ -18,6 +18,8 @@ namespace Overlay
 	// The picture to play with, as a texture with mipmaps (render thread); free it with ReleaseTexture
 	void* CreatePictureTexture(int a_w, int a_h, const void* a_rgba);
 	void  ReleaseTexture(void* a_srv);
+	void* Device();   // ID3D11Device* (the game's), or null before the first frame
+	void* Context();  // ID3D11DeviceContext*
 
 	void PlaySoundFile(const char* a_name);  // "snap": Data\SKSE\Plugins\Hearthpuzzle\Sounds\snap.wav
 

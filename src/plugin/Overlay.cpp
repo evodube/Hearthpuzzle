@@ -643,6 +643,9 @@ namespace Overlay
 		return srv;
 	}
 
+	void* Device() { return g_dev; }
+	void* Context() { return g_ctx; }
+
 	void ReleaseTexture(void* a_srv)
 	{
 		if (a_srv) {

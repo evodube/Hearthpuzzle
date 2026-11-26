@@ -1,6 +1,7 @@
 // Hearthpuzzle - jigsaw puzzles from your own pictures in Skyrim Special Edition.
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #include "Table.h"
+#include "Table3D.h"
 
 #include "Art.h"
 #include "Config.h"
@@ -24,7 +25,7 @@ namespace Table
 	namespace
 	{
 		constexpr const char* kMenuName = "HearthpuzzleTable";
-		constexpr int kEsc = 0x01, kR = 0x13, kSpace = 0x39, kE = 0x12, kF = 0x21, kL = 0x26, kEnter = 0x1C, kLeft = 0xCB, kRight = 0xCD,
+		constexpr int kEsc = 0x01, kR = 0x13, kB = 0x30, kT = 0x14, kSpace = 0x39, kE = 0x12, kF = 0x21, kL = 0x26, kEnter = 0x1C, kLeft = 0xCB, kRight = 0xCD,
 		              kMinus = 0x0C, kEquals = 0x0D, kNumMinus = 0x4A, kNumPlus = 0x4E;
 
 		enum class Mode
@@ -82,6 +83,15 @@ namespace Table
 		int   g_drag = -1;  // the group being dragged
 		jig::V2 g_grab;     // (where on it it was taken, from its offset)
 		bool  g_panning = false;
+		// the table in 3D (Table3D): its camera (and where it's easing to), the pieces lifted, the canvas
+		bool                 g_3d = false;
+		Table3D::Camera      g_cam, g_camGoal;
+		float                g_fitDist = 2400.0f;
+		bool                 g_orbit = false, g_slide = false;
+		std::vector<float>   g_lift;     // per group: how high it's held up
+		std::vector<jig::V2> g_anchor;   // per group: the point under the pointer as it was carried (it lands there)
+		jig::V2              g_mouseT;   // the point on the table under the pointer
+		float                g_ghostA = 0.0f;
 		int   g_flash = -1;  // a group that just snapped: it glows a moment
 		float g_flashT = 0.0f;
 		bool  g_ghost = false;  // the picture faintly on the board
@@ -757,12 +767,41 @@ namespace Table
 
 		jig::V2 ToBoard(ImVec2 a_s)
 		{
+			if (g_3d) {
+				// the point on the pieces' tops under the pointer (it's dragged there, it lands there)
+				jig::V2 p = g_mouseT;
+				Table3D::ScreenToTable(a_s.x, a_s.y, Table3D::PieceHeight(g_puzzle), p);
+				return p;
+			}
 			const ImVec2 c = Anchor();
 			return { (a_s.x - c.x) / g_zoom + g_cx, (a_s.y - c.y) / g_zoom + g_cy };
 		}
 
+		float TiltRad() { return Config::Get().tableTilt * 3.14159265f / 180.0f; }
+
+		// The camera to its place: straight on, tipped as set, the frame filling the room above the dock
+		void Fit3D()
+		{
+			Room();
+			const auto& io = ImGui::GetIO();
+			const float W = io.DisplaySize.x, H = io.DisplaySize.y;
+			const auto  tmin = g_puzzle.TableMin(), tmax = g_puzzle.TableMax();
+			Table3D::Camera c;
+			c.yaw = 0.0f;
+			c.pitch = (std::min)(TiltRad(), 1.55f);
+			c.tx = (tmin.x + tmax.x) * 0.5f;
+			c.tz = (tmin.y + tmax.y) * 0.5f;
+			c.dist = Table3D::FitDistance(g_puzzle, c, W, H, (g_roomA.y + g_roomB.y) * 0.5f, g_roomB.x - g_roomA.x, g_roomB.y - g_roomA.y);
+			g_fitDist = c.dist;
+			g_camGoal = c;
+		}
+
 		void FitView()
 		{
+			if (g_3d) {
+				Fit3D();
+				return;
+			}
 			Room();
 			const auto  tmin = g_puzzle.TableMin(), tmax = g_puzzle.TableMax();
 			const float w = (tmax.x - tmin.x) * 1.04f, h = (tmax.y - tmin.y) * 1.04f;  // (the rim's pad)
@@ -959,11 +998,23 @@ namespace Table
 				w = S(190);
 				h = w / aspect;
 			}
-			const ImVec2 b(W - S(36), H - S(40)), a(b.x - w, b.y - h);
+			const ImVec2 b(W - S(30), H - S(kDockH) - S(6)), a(b.x - w, b.y - h);  // (above the dock: clear of its buttons)
 			Shadow(a_dl, a, b, S(16), 0.85f);
 			a_dl->AddImage(TexId(g_tex), a, b);
 			a_dl->AddRect(a - ImVec2(1, 1), b + ImVec2(1, 1), Alpha(kWhite, 0.5f), 0.0f, 0, 1.0f);
 			TextC(a_dl, F.tiny, (a.x + b.x) * 0.5f, a.y - S(22), kGrey, "THE LID", 0.32f, 0.8f);
+		}
+
+		void NextBackground()
+		{
+			auto& v = Config::Edit();
+			v.background = (v.background + 1) % Table3D::kSurfaceCount;
+		}
+
+		// T: straight down at the table, or back to the tilt set
+		void ToggleTopDown()
+		{
+			g_camGoal.pitch = g_camGoal.pitch < 1.45f ? 1.55f : (std::min)(TiltRad() < 1.45f ? TiltRad() : 0.94f, 1.55f);
 		}
 
 		const char* TableFrameName()
@@ -978,7 +1029,8 @@ namespace Table
 				return { { "Frame it now", "ENTER" } };
 			}
 			return { { g_ghost ? "Hide picture" : "Show picture", "SPACE" }, { "Gather edges", "E" }, { "Reset view", "F" },
-				{ TableFrameName(), "R" }, { g_lid ? "Hide lid" : "Show lid", "L" }, { "Pack up" }, { "Stop for now", "ESC" } };
+				{ TableFrameName(), "R" }, { Table3D::kSurfaceNames[std::clamp(Config::Get().background, 0, Table3D::kSurfaceCount - 1)], "B" }, { "Pack up" },
+				{ "Stop for now", "ESC" } };
 		}
 
 		// done: framed in the frame round the table (it's that puzzle's frame from then on: "Default frame" on the wall)
@@ -1032,7 +1084,11 @@ namespace Table
 			if (g_complete) {
 				HintLine(a_dl, W, H - S(42), { { -1, fmt::format("Framing it in {}: it'll be in your pack, ready to hang", TableFrameName()) } });
 			} else {
-				HintLine(a_dl, W, H - S(42), { { 0, "Drag pieces together" }, { 1, "Move the table" }, { 2, "Zoom" } });
+				if (g_3d) {
+					HintLine(a_dl, W, H - S(42), { { 0, "Drag pieces together" }, { 1, "Turn the table" }, { 1, "Shift: slide it" }, { 2, "Zoom" }, { -1, "T: look straight down" } });
+				} else {
+					HintLine(a_dl, W, H - S(42), { { 0, "Drag pieces together" }, { 1, "Move the table" }, { 2, "Zoom" } });
+				}
 			}
 		}
 
@@ -1053,7 +1109,7 @@ namespace Table
 			case 1: GatherEdges(); break;
 			case 2: FitView(); break;
 			case 3: NextTableFrame(1); break;
-			case 4: g_lid = !g_lid; break;
+			case 4: NextBackground(); break;
 			case 5: PackUp(); break;
 			default: RequestClose(); break;
 			}
@@ -1090,15 +1146,42 @@ namespace Table
 			auto&      io = ImGui::GetIO();
 			const bool overUi = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) || ImGui::IsAnyItemHovered() || ImGui::IsAnyItemActive();
 			const auto mouse = ToBoard(io.MousePos);
+			g_mouseT = mouse;
+			if (g_3d) {
+				// the wheel: closer or further; the right button turns and tips the table, with Shift (or the middle
+				// button) slides it
+				if (!overUi && io.MouseWheel != 0.0f) {
+					g_camGoal.dist = std::clamp(g_camGoal.dist * std::pow(0.87f, io.MouseWheel), g_fitDist * 0.3f, g_fitDist * 2.2f);
+				}
+				if (!overUi && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle))) {
+					g_orbit = true;
+					g_slide = ImGui::IsMouseClicked(ImGuiMouseButton_Middle);
+				}
+				if (g_orbit) {
+					if (ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+						const float dx = io.MouseDelta.x, dy = io.MouseDelta.y;
+						if (g_slide || io.KeyShift) {
+							const float k = g_cam.dist / (900.0f * g_ui), sn = std::sin(g_cam.yaw), cs = std::cos(g_cam.yaw);
+							g_cam.tx = g_camGoal.tx -= (dx * cs - dy * sn) * k;
+							g_cam.tz = g_camGoal.tz -= (dx * sn + dy * cs) * k;
+						} else {
+							g_cam.yaw = g_camGoal.yaw -= dx * 0.005f;
+							g_cam.pitch = g_camGoal.pitch = std::clamp(g_camGoal.pitch + dy * 0.004f, 0.42f, 1.55f);
+						}
+					} else {
+						g_orbit = false;
+					}
+				}
+			}
 			// zoom about the pointer
-			if (!overUi && io.MouseWheel != 0.0f) {
+			if (!g_3d && !overUi && io.MouseWheel != 0.0f) {
 				g_zoom = std::clamp(g_zoom * std::pow(1.15f, io.MouseWheel), g_fitZoom * 0.6f, g_fitZoom * 10.0f);
 				const auto after = ToBoard(io.MousePos);
 				g_cx += mouse.x - after.x;
 				g_cy += mouse.y - after.y;
 			}
 			// the table moved: the right (or middle) mouse button held
-			if (!overUi && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle))) {
+			if (!g_3d && !overUi && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle))) {
 				g_panning = true;
 			}
 			if (g_panning) {
@@ -1154,6 +1237,57 @@ namespace Table
 		}
 		void MakePreviewTextures();
 
+		// The table in 3D: the camera eased toward where it's going, the groups where they are (one carried held up,
+		// drawn on the line from the camera to where it'll land, so it lands where it looks to be), then drawn
+		void Draw3D(ImDrawList* a_bg, float W, float H)
+		{
+			const float dt = ImGui::GetIO().DeltaTime;
+			const float k = 1.0f - std::exp(-dt * 9.0f);
+			g_cam.yaw += (g_camGoal.yaw - g_cam.yaw) * k;
+			g_cam.pitch += (g_camGoal.pitch - g_cam.pitch) * k;
+			g_cam.dist += (g_camGoal.dist - g_cam.dist) * k;
+			g_cam.tx += (g_camGoal.tx - g_cam.tx) * k;
+			g_cam.tz += (g_camGoal.tz - g_cam.tz) * k;
+			Table3D::SetView(g_cam, W, H, (g_roomA.y + g_roomB.y) * 0.5f);
+			Table3D::SetPuzzle(g_puzzle);
+			const auto& sh = Frames::kShapes[Frames::ClampShape(g_shape)];
+			g_ghostA += ((g_ghost ? 1.0f : 0.0f) - g_ghostA) * k;
+			Table3D::SetLook(g_tex, Frames::kStems[sh.first + std::clamp(g_pick, 0, sh.count - 1)], Config::Get().background, g_ghostA);
+
+			const auto& gs = g_puzzle.Groups();
+			g_lift.resize(gs.size(), 0.0f);
+			g_anchor.resize(gs.size());
+			float cx = 0, cy = 0, cz = 0;
+			Table3D::CameraPos(cx, cy, cz);
+			const float thick = Table3D::PieceHeight(g_puzzle);
+			const float liftH = (std::min)(g_puzzle.CellW(), g_puzzle.CellH()) * 0.55f;
+			const float kl = 1.0f - std::exp(-dt * 18.0f);
+			Table3D::Groups G;
+			G.x.resize(gs.size());
+			G.y.resize(gs.size());
+			G.z.resize(gs.size());
+			for (std::size_t g = 0; g < gs.size(); ++g) {
+				const bool held = static_cast<int>(g) == g_drag;
+				if (held) {
+					g_anchor[g] = g_mouseT;
+				}
+				g_lift[g] += ((held ? liftH : 0.0f) - g_lift[g]) * kl;
+				if (!held && g_lift[g] < 0.01f) {
+					g_lift[g] = 0.0f;
+				}
+				float ox = 0.0f, oz = 0.0f;
+				if (g_lift[g] > 0.0f) {
+					const float f = g_lift[g] / (std::max)(1.0f, cy - thick);
+					ox = (cx - g_anchor[g].x) * f;
+					oz = (cz - g_anchor[g].y) * f;
+				}
+				G.x[g] = gs[g].pos.x + ox;
+				G.y[g] = g_lift[g];
+				G.z[g] = gs[g].pos.y + oz;
+			}
+			Table3D::Draw(a_bg, g_puzzle, G);
+		}
+
 		void DrawPuzzle()
 		{
 			auto*       bg = ImGui::GetBackgroundDrawList();
@@ -1165,15 +1299,30 @@ namespace Table
 				return;
 			}
 			Room();
+			const bool was3d = g_3d;
+			g_3d = Table3D::Ready();
+			if (g_3d != was3d) {
+				g_fit = true;  // (3D now, or flat again)
+			}
 			if (g_fit) {
 				g_fit = false;
 				FitView();
+				if (g_3d) {
+					g_cam = g_camGoal;
+					g_cam.dist *= 1.15f;  // (and eases in)
+				}
 			}
 			MakePreviewTextures();
-			DrawTable(bg);
-			DockBehind(bg, W, H);
-			LidCorner(bg, W, H);
-			DrawPieces(bg);  // (a piece carried over the dock passes over its words)
+			if (g_3d) {
+				Draw3D(bg, W, H);
+				DockBehind(bg, W, H);
+				LidCorner(bg, W, H);
+			} else {
+				DrawTable(bg);
+				DockBehind(bg, W, H);
+				LidCorner(bg, W, H);
+				DrawPieces(bg);  // (a piece carried over the dock passes over its words)
+			}
 			if (g_complete && !g_autoFramed && g_time - g_completeT > 3.0f) {
 				FrameIt();  // done: framed by itself once the banner's had its moment
 			}
@@ -1793,6 +1942,10 @@ namespace Table
 					g_lid = !g_lid;
 				} else if (k == kR) {
 					NextTableFrame(1);
+				} else if (k == kB) {
+					NextBackground();
+				} else if (k == kT && g_3d) {
+					ToggleTopDown();
 				}
 			} else if (g_mode == Mode::Hang && g_ready) {
 				if (k == kEnter) {

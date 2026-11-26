@@ -139,6 +139,11 @@ namespace Menu
 			UI::SeparatorText("The puzzle table");
 			Changed(UI::SliderFloat("Sound volume", &v.soundVolume, 0.0f, 1.0f, "%.2f"));
 			Hint("Pieces joining, the lid, finishing (0 for none).");
+			static constexpr const char* kBg[6] = { "Linen", "Parchment", "Stone", "Slate", "Green baize", "Charcoal" };
+			Changed(UI::SliderInt("Background", &v.background, 0, 5, kBg[std::clamp(v.background, 0, 5)]));
+			Hint("What the pieces lie on, inside the frame (B at the table).");
+			Changed(UI::SliderFloat("Table tilt", &v.tableTilt, 25.0f, 89.0f, "%.0f degrees"));
+			Hint("How far the table tips toward you: 89 looks straight down (T at the table).");
 			Changed(UI::Checkbox("Quiet the world while puzzling", &v.muteWorld));
 			Hint("Fires, wind and voices hush at the table and come back when you close it. Your audio settings aren't changed.");
 			Changed(UI::SliderFloat("Music volume", &v.musicVolume, 0.0f, 1.0f, "%.2f"));
