@@ -56,6 +56,7 @@ namespace Config
 		v.musicVolume = std::clamp(ReadFloat("General", "fMusicVolume", v.musicVolume), 0.0f, 1.0f);
 		v.muteWorld = ReadInt("General", "bMuteWorld", v.muteWorld ? 1 : 0) != 0;
 		v.background = std::clamp(ReadInt("General", "iBackground", v.background), 0, 5);
+		v.screenshotsFirst = ReadInt("Puzzles", "bScreenshotsFirst", v.screenshotsFirst ? 1 : 0) != 0;
 		v.tableTilt = std::clamp(ReadFloat("General", "fTableTilt", v.tableTilt), 25.0f, 89.0f);
 		v.pictureSize = std::clamp(ReadInt("General", "iPictureSize", v.pictureSize), 512, 4096);
 		static constexpr const char* kKeys[4] = { "iSmall", "iMedium", "iLarge", "iExtraLarge" };
@@ -92,6 +93,7 @@ namespace Config
 		put("General", "fMusicVolume", f(v.musicVolume));
 		put("General", "bMuteWorld", v.muteWorld ? "1" : "0");
 		put("General", "iBackground", std::to_string(v.background));
+		put("Puzzles", "bScreenshotsFirst", v.screenshotsFirst ? "1" : "0");
 		put("General", "fTableTilt", f(v.tableTilt));
 		static constexpr const char* kKeys[4] = { "iSmall", "iMedium", "iLarge", "iExtraLarge" };
 		static constexpr const char* kChance[4] = { "iChanceSmall", "iChanceMedium", "iChanceLarge", "iChanceExtraLarge" };

@@ -558,7 +558,30 @@ namespace Puzzles
 				}
 				return -1;
 			}
-			const auto& pick = *fresh[std::uniform_int_distribution<std::size_t>(0, fresh.size() - 1)(g_rng)];
+			// Screenshots first, newest first: the one you just took is the next puzzle someone has (picked at random
+			// among all the pictures, a new one could wait a long time). Then the rest, at random.
+			const Pictures::Entry* chosen = nullptr;
+			if (Config::Get().screenshotsFirst) {
+				std::error_code ec;
+				std::int64_t    newest = 0;
+				for (const auto* p : fresh) {
+					std::string lower = p->file;
+					std::transform(lower.begin(), lower.end(), lower.begin(), [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+					if (!lower.starts_with("screenshots\\") && !lower.starts_with("screenshots/")) {
+						continue;
+					}
+					const auto t = std::filesystem::last_write_time(Pictures::PathOf(p->file), ec).time_since_epoch().count();
+					if (!ec && (!chosen || t > newest)) {
+						chosen = p;
+						newest = t;
+					}
+					ec.clear();
+				}
+				if (chosen) {
+					spdlog::info("New puzzle: the newest screenshot not yet made one, {}", chosen->file);
+				}
+			}
+			const auto& pick = chosen ? *chosen : *fresh[std::uniform_int_distribution<std::size_t>(0, fresh.size() - 1)(g_rng)];
 			// the size, by the chances set (Config: 25 / 37 / 25 / 13 unless changed)
 			const auto& ch = Config::Get().chance;
 			int         total = 0;

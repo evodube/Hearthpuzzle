@@ -14,6 +14,7 @@ namespace Config
 		float soundVolume = 0.6f;  // the table's sounds, 0 = none
 		float musicVolume = 0.35f; // the music at the table, 0 = none
 		bool  muteWorld = true;    // the world's own sounds (fires, wind, voices) quiet while you puzzle
+		bool  screenshotsFirst = true;  // new puzzles use your screenshots first (the newest one not yet a puzzle), then the rest
 		int   background = 0;      // what the pieces lie on (Table3D::kSurfaceNames: Linen, Parchment, Stone, Slate, Green baize, Charcoal)
 		float tableTilt = 54.0f;   // how far the table's tipped toward you, degrees (90: straight down)
 		int   pictureSize = 2048;    // the picture's long side while you play (pixels)

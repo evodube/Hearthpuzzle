@@ -120,6 +120,8 @@ namespace Menu
 		{
 			auto& v = Config::Edit();
 			UI::SeparatorText("Shops");
+			Changed(UI::Checkbox("Screenshots first", &v.screenshotsFirst));
+			Hint("New puzzles use your screenshots first, the newest one that isn't a puzzle yet; then your other pictures.");
 			Changed(UI::Checkbox("General goods merchants sell puzzles", &v.shops));
 			Changed(UI::SliderInt("At most, each", &v.perShop, 0, 6, "%d at a time"));
 			Changed(UI::SliderFloat("New lot every", &v.restockDays, 0.0f, 30.0f, "%.1f days"));
