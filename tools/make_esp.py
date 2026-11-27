@@ -87,7 +87,7 @@ def main():
                         sub("YNAM", u32(ITM_BOOK_UP)) + sub("KSIZ", u32(1)) + sub("KWDA", u32(VENDOR_ITEM_CLUTTER)) +
                         # flags, type (0 book), teaches nothing, value, weight
                         sub("DATA", u8(0) + u8(0) + u16(0) + i32(-1) + u32(60) + f32(1.0)) +
-                        sub("INAM", u32(HIGH_POLY_NOTE)) + sub("CNAM", zstr("")))
+                        sub("CNAM", zstr("")))  # (no inventory art: the inventory shows its own model, the box or the frame)
         count += 1
 
     groups = [("ACTI", acti), ("BOOK", books)]

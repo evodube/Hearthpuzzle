@@ -22,6 +22,11 @@ namespace Art
 	void ForgetAll();
 	// Puts it on right now (the placement preview); false if the 3D isn't there yet
 	bool ApplyNow(RE::TESObjectREFR* a_ref, const std::string& a_dds, const char* a_shape);
+	bool ApplyTo(RE::NiAVObject* a_root, const std::string& a_dds, const char* a_shape);
+
+	// What an item shows in the inventory's 3D preview: its picture's texture, and on which shape (false: not ours)
+	using InventoryLookup = std::function<bool(const RE::TESForm* a_item, std::string& a_dds, const char*& a_shape)>;
+	void SetInventoryLookup(InventoryLookup a_fn);
 	// A texture file was (re)written: everything showing it gets it again (any thread)
 	void Refresh(const std::string& a_dds);
 	// "x.dds" -> "x_n.dds": used as the normal map when it exists

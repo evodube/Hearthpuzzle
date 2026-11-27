@@ -1015,6 +1015,21 @@ namespace Puzzles
 			events->AddEventSink<RE::TESDeathEvent>(&g_sink);
 		}
 		HookBookMenu();
+		// the inventory's preview of a puzzle: its picture on the box's lid, or (framed) in the frame
+		Art::SetInventoryLookup([](const RE::TESForm* a_item, std::string& a_dds, const char*& a_shape) {
+			const int slot = SlotOf(a_item);
+			if (slot < 0) {
+				return false;
+			}
+			std::lock_guard lk(g_mtx);
+			const auto&     s = g_slots[slot];
+			if (!s.used || s.id.empty()) {
+				return false;
+			}
+			a_dds = s.finished ? FrameDds(s.id) : LidDds(s.id);
+			a_shape = s.finished ? "HPPicture" : Art::kLidShape;  // (FrameItem.nif's picture; BoxItem.nif's lid)
+			return true;
+		});
 		std::error_code ec;
 		fs::create_directories(Pictures::ScreenshotFolder(), ec);
 		fs::create_directories(Art::DataPath("textures\\Hearthpuzzle\\Made"), ec);

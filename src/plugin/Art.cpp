@@ -184,13 +184,20 @@ namespace Art
 
 	bool ApplyNow(RE::TESObjectREFR* a_ref, const std::string& a_dds, const char* a_shape)
 	{
-		auto* geom = Shape(a_ref, a_shape);
+		auto* root = a_ref ? a_ref->Get3D() : nullptr;
+		return root && ApplyTo(root, a_dds, a_shape);
+	}
+
+	bool ApplyTo(RE::NiAVObject* a_root, const std::string& a_dds, const char* a_shape)
+	{
+		auto* obj = a_root ? a_root->GetObjectByName(RE::BSFixedString(a_shape)) : nullptr;
+		auto* geom = obj ? obj->AsGeometry() : nullptr;
 		if (!geom) {
 			return false;
 		}
 		auto* shader = netimmerse_cast<RE::BSLightingShaderProperty*>(geom->GetGeometryRuntimeData().shaderProperty.get());
 		if (!shader || !shader->material) {
-			spdlog::warn("{:08X}: {} has no lighting shader", a_ref->GetFormID(), a_shape);
+			spdlog::warn("{}: {} has no lighting shader", a_root->name.c_str(), a_shape);
 			return false;
 		}
 		auto* material = static_cast<RE::BSLightingShaderMaterialBase*>(shader->material);
@@ -260,9 +267,47 @@ namespace Art
 		});
 	}
 
+	namespace
+	{
+		InventoryLookup                g_invLookup;
+		std::unordered_set<void*>      g_invDone;  // the inventory's models already given their picture
+	}
+
+	void SetInventoryLookup(InventoryLookup a_fn) { g_invLookup = std::move(a_fn); }
+
+	// The inventory's 3D preview is its own copy of the item's model: a puzzle shown there gets its picture too
+	void TickInventory()
+	{
+		auto* inv = RE::Inventory3DManager::GetSingleton();
+		if (!inv || !g_invLookup) {
+			return;
+		}
+		auto& models = inv->GetRuntimeData().loadedModels;
+		if (models.empty()) {
+			g_invDone.clear();
+			return;
+		}
+		for (auto& m : models) {
+			auto* model = m.spModel.get();
+			if (!model || !m.itemBase || g_invDone.contains(model)) {
+				continue;
+			}
+			std::string dds;
+			const char* shape = nullptr;
+			if (!g_invLookup(m.itemBase, dds, shape) || dds.empty() || !shape || !Exists(dds)) {
+				g_invDone.insert(model);  // (not ours, or nothing to show yet)
+				continue;
+			}
+			if (ApplyTo(model, dds, shape)) {
+				g_invDone.insert(model);
+			}
+		}
+	}
+
 	void Tick()
 	{
 		ProcessPending();
+		TickInventory();
 		static int ticks = 0;
 		if (++ticks % 30 == 0) {
 			Watchdog();
