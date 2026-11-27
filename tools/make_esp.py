@@ -31,6 +31,7 @@ ID_BOX = 0x800
 ID_FRAME_FIRST = 0xA00
 ID_SLOT_FIRST, SLOTS = 0x900, 64
 ID_BARE_FIRST = 0xA40  # ACTI: a finished puzzle hung with no frame, one per shape
+ID_ART_BOX, ID_ART_FRAME = 0xA48, 0xA49  # STAT: the puzzle items' inventory art (the box; the framed puzzle)
 
 
 def sub(tag, data): return tag.encode() + struct.pack("<H", len(data)) + data
@@ -87,11 +88,18 @@ def main():
                         sub("YNAM", u32(ITM_BOOK_UP)) + sub("KSIZ", u32(1)) + sub("KWDA", u32(VENDOR_ITEM_CLUTTER)) +
                         # flags, type (0 book), teaches nothing, value, weight
                         sub("DATA", u8(0) + u8(0) + u16(0) + i32(-1) + u32(60) + f32(1.0)) +
-                        sub("CNAM", zstr("")))  # (no inventory art: the inventory shows its own model, the box or the frame)
+                        # the inventory shows this (a book with none shows a stock book): the box; the DLL makes it the
+                        # framed puzzle's once it's done
+                        sub("INAM", u32(OWN | ID_ART_BOX)) + sub("CNAM", zstr("")))
         count += 1
 
-    groups = [("ACTI", acti), ("BOOK", books)]
-    next_id = ID_BARE_FIRST + len(hf.SHAPES)
+    stats = b""
+    for fid, edid, stem in ((ID_ART_BOX, "HP_BoxItemArt", "BoxItem"), (ID_ART_FRAME, "HP_FrameItemArt", "FrameItem")):
+        stats += record("STAT", OWN | fid, sub("EDID", zstr(edid)) + obnd(stem) + model(stem) + sub("DNAM", f32(90.0) + u32(0)))
+        count += 1
+
+    groups = [("ACTI", acti), ("BOOK", books), ("STAT", stats)]
+    next_id = ID_ART_FRAME + 1
     tes4 = (sub("HEDR", struct.pack("<fiI", 1.70, count + len(groups), next_id)) + sub("CNAM", zstr("evodube")) +
             sub("SNAM", zstr("Hearthpuzzle - jigsaw puzzles from your own pictures (needs Hearthpuzzle.dll)")) +
             sub("MAST", zstr("Skyrim.esm")) + sub("DATA", b"\0" * 8))
@@ -107,6 +115,8 @@ def main():
          f"\tinline constexpr RE::FormID  kFrameFirst = 0x{ID_FRAME_FIRST:X};  // ACTI: framed, one per frame (Frames.h)",
          f"\tinline constexpr RE::FormID  kSlotFirst = 0x{ID_SLOT_FIRST:X};  // BOOK, one per puzzle",
          f"\tinline constexpr RE::FormID  kBareFirst = 0x{ID_BARE_FIRST:X};  // ACTI: hung with no frame, one per shape",
+         f"\tinline constexpr RE::FormID  kArtBox = 0x{ID_ART_BOX:X};  // STAT: the inventory art, a boxed puzzle",
+         f"\tinline constexpr RE::FormID  kArtFrame = 0x{ID_ART_FRAME:X};  // STAT: the inventory art, a framed one",
          f"\tinline constexpr int         kSlots = {SLOTS};",
          "}", ""]
     open(os.path.join(ROOT, "src", "plugin", "EspIds.h"), "w").write("\n".join(L))

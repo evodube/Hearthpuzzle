@@ -10,5 +10,7 @@ namespace EspIds
 	inline constexpr RE::FormID  kFrameFirst = 0xA00;  // ACTI: framed, one per frame (Frames.h)
 	inline constexpr RE::FormID  kSlotFirst = 0x900;  // BOOK, one per puzzle
 	inline constexpr RE::FormID  kBareFirst = 0xA40;  // ACTI: hung with no frame, one per shape
+	inline constexpr RE::FormID  kArtBox = 0xA48;  // STAT: the inventory art, a boxed puzzle
+	inline constexpr RE::FormID  kArtFrame = 0xA49;  // STAT: the inventory art, a framed one
 	inline constexpr int         kSlots = 64;
 }

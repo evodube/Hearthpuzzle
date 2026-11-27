@@ -63,6 +63,8 @@ namespace Puzzles
 		RE::TESBoundObject*                            g_box = nullptr;
 		std::array<RE::TESBoundObject*, Frames::kFrameCount> g_frames{};
 		std::array<RE::TESBoundObject*, Frames::kShapeCount> g_bare{};  // a finished puzzle with no frame, per shape
+		RE::TESObjectSTAT* g_artBox = nullptr;    // the inventory's picture of a puzzle: its box
+		RE::TESObjectSTAT* g_artFrame = nullptr;  // ...framed
 		RE::BGSKeyword*                                g_clutter = nullptr;
 		RE::BGSKeyword*                                g_npc = nullptr;
 		std::mt19937                                   g_rng{ std::random_device{}() };
@@ -191,6 +193,9 @@ namespace Puzzles
 			book->fullName = name.c_str();
 			book->value = value;
 			book->SetModel(finished ? kFrameItemModel : kBoxItemModel);
+			if (auto* art = finished ? g_artFrame : g_artBox) {
+				book->inventoryModel = art;  // (what the inventory shows)
+			}
 		}
 
 		// A puzzle's picture, found again if it's been renamed or moved: its file is checked against its fingerprint and,
@@ -946,6 +951,8 @@ namespace Puzzles
 		for (int k = 0; k < Frames::kShapeCount; ++k) {
 			g_bare[k] = dh->LookupForm<RE::TESObjectACTI>(EspIds::kBareFirst + k, EspIds::kPlugin);
 		}
+		g_artBox = dh->LookupForm<RE::TESObjectSTAT>(EspIds::kArtBox, EspIds::kPlugin);
+		g_artFrame = dh->LookupForm<RE::TESObjectSTAT>(EspIds::kArtFrame, EspIds::kPlugin);
 		int books = 0;
 		for (int i = 0; i < EspIds::kSlots; ++i) {
 			g_books[i] = dh->LookupForm<RE::TESObjectBOOK>(EspIds::kSlotFirst + i, EspIds::kPlugin);
@@ -973,6 +980,16 @@ namespace Puzzles
 				const int bi = static_cast<int>(local) - static_cast<int>(EspIds::kBareFirst & 0xFFF);
 				if (bi >= 0 && bi < Frames::kShapeCount) {
 					g_bare[bi] = f;
+				}
+			}
+			for (auto* f : dh->GetFormArray<RE::TESObjectSTAT>()) {
+				if (ours(f)) {
+					const auto local = f->GetFormID() & 0xFFF;
+					if (local == (EspIds::kArtBox & 0xFFF)) {
+						g_artBox = f;
+					} else if (local == (EspIds::kArtFrame & 0xFFF)) {
+						g_artFrame = f;
+					}
 				}
 			}
 			books = 0;
