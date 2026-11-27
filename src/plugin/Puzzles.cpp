@@ -960,7 +960,7 @@ namespace Puzzles
 		}
 		// on 1.5.97 a light plugin may be loaded by Backported ESL Support, whose numbering the lookup above doesn't
 		// follow: our forms found by the file they came from instead (as Hearthshop does)
-		if (!g_box || books < EspIds::kSlots || frames < Frames::kFrameCount) {
+		if (!g_box || books < EspIds::kSlots || frames < Frames::kFrameCount || !g_artBox || !g_artFrame) {
 			auto ours = [](RE::TESForm* a_f) {
 				auto* file = a_f ? a_f->GetFile(0) : nullptr;
 				return file && _stricmp(std::string(file->GetFilename()).c_str(), EspIds::kPlugin) == 0;
@@ -1021,8 +1021,8 @@ namespace Puzzles
 		if (!g_npc) {
 			g_npc = RE::TESForm::LookupByID<RE::BGSKeyword>(0x00013794);
 		}
-		spdlog::info("Forms: box {}, frames {}/{}, puzzle items {}/{}, clutter keyword {}, NPC keyword {}", g_box != nullptr, frames,
-			Frames::kFrameCount, books, EspIds::kSlots, g_clutter != nullptr, g_npc != nullptr);
+		spdlog::info("Forms: box {}, frames {}/{}, puzzle items {}/{}, inventory art {}/{}, clutter keyword {}, NPC keyword {}", g_box != nullptr,
+			frames, Frames::kFrameCount, books, EspIds::kSlots, g_artBox != nullptr, g_artFrame != nullptr, g_clutter != nullptr, g_npc != nullptr);
 		if (auto* ui = RE::UI::GetSingleton()) {
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(&g_sink);
 		}
