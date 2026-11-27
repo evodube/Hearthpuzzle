@@ -7,7 +7,7 @@ Records (local form IDs; the DLL finds them by these numbers in Hearthpuzzle.esp
   ACTI 0x800       the puzzle box set down in the world ("Open": the table opens)
   ACTI 0xA00 + i   a finished puzzle hung in frame i (59: Hearthframe's frames, copied in by tools/import_frames.py;
                    "Examine"). (0x801 / 0x802 were Hearthpuzzle's first frames: not to be reused.)
-  BOOK 0x900 + i   puzzle slot i (64): one puzzle each, its picture and size given by the DLL (the name is set at
+  BOOK 0x900 + i   puzzle slot i (150): one puzzle each, its picture and size given by the DLL (the name is set at
                    load). "Reading" it in the inventory starts setting it down (or hanging it, once it's framed).
 
 Form IDs must never change once released: new records go after the last one.
@@ -29,7 +29,7 @@ ITM_BOOK_UP = 0x000C7A54     # SNDR pick-up sound
 
 ID_BOX = 0x800
 ID_FRAME_FIRST = 0xA00
-ID_SLOT_FIRST, SLOTS = 0x900, 64
+ID_SLOT_FIRST, SLOTS = 0x900, 150  # 0x900-0x995 (0xA00 up is the frames)
 ID_BARE_FIRST = 0xA40  # ACTI: a finished puzzle hung with no frame, one per shape
 ID_ART_BOX, ID_ART_FRAME = 0xA48, 0xA49  # STAT: the puzzle items' inventory art (the box; the framed puzzle)
 

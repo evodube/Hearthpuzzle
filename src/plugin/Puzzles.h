@@ -2,7 +2,7 @@
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #pragma once
 
-// The puzzles of this save. Each is one of the plugin's 64 puzzle items (a slot): its picture, its size, the pieces'
+// The puzzles of this save. Each is one of the plugin's 150 puzzle items (a slot): its picture, its size, the pieces'
 // places when it's been started, whether it's finished (framed). Merchants of general goods get new ones every few
 // days, and now and then someone killed carries one. A puzzle set down is a box in the world (the plugin's box
 // activator); finished, it hangs on a wall in one of Hearthframe's frames (copied in: Hearthframe isn't needed).
