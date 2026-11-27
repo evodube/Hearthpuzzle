@@ -8,10 +8,8 @@
   Data/meshes/Hearthpuzzle/BoxItem.nif        the same box as an item (falls and rolls: clutter collision)
   Data/meshes/Hearthpuzzle/FrameItem.nif      a framed puzzle as an item in your pack (on a wall it hangs in one of
                                               Hearthframe's frames: see tools/frames.py)
-  Data/meshes/Hearthpuzzle/BoxItemInv.nif     the box as the inventory shows it: stood up, its lid toward you
-  Data/meshes/Hearthpuzzle/FrameItemInv.nif   the framed puzzle as the inventory shows it: its front toward you
-                                              (the inventory looks at a model's -Y side, its front, and BoxItem.nif
-                                              lies flat while FrameItem.nif faces +Y)
+  Data/meshes/Hearthpuzzle/BoxItemInv.nif     the box as the inventory shows it: stood up, its lid toward +Y, the side
+                                              the inventory looks at (FrameItem.nif already faces +Y)
   Data/textures/Hearthpuzzle/*.dds            the box's card, the frame's wood, the art shown before the DLL's is on
 
 and tools/bounds.json (each mesh's bounds, for the plugin's OBND). Units are game units (about 1.4 cm), z up.
@@ -29,6 +27,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MESHES = os.path.join(ROOT, "Data", "meshes", "Hearthpuzzle")
 TEXTURES = os.path.join(ROOT, "Data", "textures", "Hearthpuzzle")
 TEX = "textures\\Hearthpuzzle\\"
+# the game's own furniture wood (vanilla, so a texture replacer that covers it covers the box too)
+GAME_WOOD, GAME_WOOD_N = "textures\\clutter\\furniturewood01.dds", "textures\\clutter\\furniturewood01_n.dds"
+WOOD_TILE = 32.0                                 # game units the furniture wood covers before it repeats
 FLAT_N = TEX + "flat_n.dds"
 
 # sizes (game units)
@@ -179,42 +180,6 @@ def card(w, h):
     return img.filter(ImageFilter.GaussianBlur(0.5))
 
 
-def oak(w, h, seed=21, joints=False):
-    """The box's wood: honey oak, the grain along u. joints: the sides' look (each face mapped once, v down from the
-    top): the lid's seam a third of the way down, and finger joints at the corners (u = 0 and 1)."""
-    rng = random.Random(seed)
-    img = Image.new("RGB", (w, h))
-    px = img.load()
-    waves = [(rng.uniform(0.5, 2.5), rng.uniform(0, 6.28), rng.uniform(2, 6)) for _ in range(5)]
-    knots = [(rng.uniform(0, w), rng.uniform(0, h), rng.uniform(6, 14)) for _ in range(2)]
-    for y in range(h):
-        for x in range(w):
-            g = y + sum(a * math.sin(x / w * 6.28 * f + p) for f, p, a in waves)
-            for kx, ky, kr in knots:  # the grain bends round a knot
-                d2 = ((x - kx) ** 2 + ((y - ky) * 2.5) ** 2) / (kr * kr)
-                g += 9.0 * math.exp(-d2) * (1 if y > ky else -1)
-            v = 0.5 + 0.5 * math.sin(g * 0.7) * math.sin(g * 0.11 + 2.0)
-            k = 0.72 + 0.28 * v + rng.uniform(-0.04, 0.04)
-            px[x, y] = (int(168 * k), int(112 * k), int(62 * k))
-    d = ImageDraw.Draw(img)
-    if joints:
-        fingers, depth = 6, max(4, w // 40)
-        for i in range(fingers):  # end grain on every other finger, both corners
-            if i % 2:
-                continue
-            y0, y1 = h * i / fingers, h * (i + 1) / fingers
-            for x0, x1 in ((0, depth), (w - 1 - depth, w - 1)):
-                d.rectangle([x0, y0, x1, y1], fill=(118, 76, 40))
-                d.line([(x0, y0), (x1, y0)], fill=(70, 44, 24), width=1)
-                d.line([(x0, y1), (x1, y1)], fill=(70, 44, 24), width=1)
-        for x in (depth, w - 1 - depth):
-            d.line([(x, 0), (x, h)], fill=(80, 50, 27), width=1)
-        seam = int(h * 0.32)  # where the lid sits on the box
-        d.line([(0, seam), (w, seam)], fill=(44, 28, 15), width=2)
-        d.line([(0, seam + 2), (w, seam + 2)], fill=(196, 146, 92), width=1)
-    return img.filter(ImageFilter.GaussianBlur(0.6))
-
-
 def wood(w, h):
     """Dark stained wood, the grain along u."""
     rng = random.Random(9)
@@ -239,8 +204,6 @@ def textures():
     dds(os.path.join(TEXTURES, "picture_blank.dds"), seams(painted_scene(512, 384, 7), 8, 6, 3))
     dds(os.path.join(TEXTURES, "card.dds"), card(256, 256))
     dds(os.path.join(TEXTURES, "wood.dds"), wood(512, 128))
-    dds(os.path.join(TEXTURES, "boxwood.dds"), oak(512, 128, joints=True))
-    dds(os.path.join(TEXTURES, "boxtrim.dds"), oak(512, 64, seed=33))
     art.save(os.path.join(ROOT, "assets", "box_art.png"))
     print("textures written")
 
@@ -266,19 +229,19 @@ def cuboid(m, x0, x1, y0, y1, z0, z1, uscale=None, skip=()):
 
 
 def box_meshes():
-    """The wooden box, bottom at z = 0, centred, its front (where you stand to look at it) toward -Y. Its picture is set
-    into the lid inside a raised rim."""
+    """The wooden box (the game's furniture wood), bottom at z = 0, centred, its front (where you stand to look at it)
+    toward -Y. Its picture is set into the lid inside a raised rim."""
     hx, hy = BOX_W / 2, BOX_D / 2
-    body = nw.Mesh("HPBox", TEX + "boxwood.dds", FLAT_N)
+    body = nw.Mesh("HPBox", GAME_WOOD, GAME_WOOD_N)
     body.spec_strength, body.glossiness = 0.3, 28.0
-    cuboid(body, -hx, hx, -hy, hy, 0.0, BOX_H)
-    rim = nw.Mesh("HPBoxRim", TEX + "boxtrim.dds", FLAT_N)
+    cuboid(body, -hx, hx, -hy, hy, 0.0, BOX_H, uscale=WOOD_TILE)
+    rim = nw.Mesh("HPBoxRim", GAME_WOOD, GAME_WOOD_N)
     rim.spec_strength, rim.glossiness = 0.3, 28.0
     r, z0, z1 = LID_RIM, BOX_H, BOX_H + RIM_H
-    cuboid(rim, -hx, hx, -hy, -hy + r, z0, z1, uscale=12.0, skip=("-z",))           # front
-    cuboid(rim, -hx, hx, hy - r, hy, z0, z1, uscale=12.0, skip=("-z",))             # back
-    cuboid(rim, -hx, -hx + r, -hy + r, hy - r, z0, z1, uscale=12.0, skip=("-z", "-y", "+y"))  # sides
-    cuboid(rim, hx - r, hx, -hy + r, hy - r, z0, z1, uscale=12.0, skip=("-z", "-y", "+y"))
+    cuboid(rim, -hx, hx, -hy, -hy + r, z0, z1, uscale=WOOD_TILE, skip=("-z",))           # front
+    cuboid(rim, -hx, hx, hy - r, hy, z0, z1, uscale=WOOD_TILE, skip=("-z",))             # back
+    cuboid(rim, -hx, -hx + r, -hy + r, hy - r, z0, z1, uscale=WOOD_TILE, skip=("-z", "-y", "+y"))  # sides
+    cuboid(rim, hx - r, hx, -hy + r, hy - r, z0, z1, uscale=WOOD_TILE, skip=("-z", "-y", "+y"))
     # the lid's picture, set in a hair above the top: seen from the front, its top edge is the far side
     lid = nw.Mesh("HPLid", TEX + "lid_blank.dds", FLAT_N)
     lid.spec_strength, lid.glossiness = 0.35, 30.0
@@ -338,13 +301,9 @@ def turned(meshes, rot):
 
 
 def stood_up(p):
-    """Tipped forward about X so +Z (the lid) faces -Y and the far side (+Y) goes up; centred on the box's height."""
-    return (p[0], -p[2], p[1])
-
-
-def turned_round(p):
-    """Half a turn about Z: +Y (the frame's front) faces -Y."""
-    return (-p[0], -p[1], p[2])
+    """Stood on its front edge, the lid (+Z) toward +Y, where the inventory looks from, and the lid's far side (+Y)
+    up: seen from +Y the picture is the right way round."""
+    return (-p[0], p[2], p[1])
 
 
 def bbox(meshes):
@@ -380,7 +339,6 @@ def main():
     write("FrameItem", land, collision(land, dynamic=True, mass=1.5))
     # the inventory art (STAT, no collision): the same models, turned so the inventory shows the picture
     write("BoxItemInv", turned(box, stood_up), None)
-    write("FrameItemInv", turned(land, turned_round), None)
     for shape, w, h in BARE_SHAPES:
         bare = bare_meshes(w, h)
         write(os.path.join("Frames", shape + "_Bare"), bare, collision(bare, dynamic=False))
