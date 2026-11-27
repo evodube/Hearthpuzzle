@@ -69,6 +69,7 @@ namespace Table
 		bool                   g_slotBare = false;  // the puzzle's hung with no frame
 		int                    g_defaultStyle = -1; // the frame it was finished in
 		bool                   g_autoFramed = false;
+		float                  g_blurA = 0.0f;  // the blur behind, easing in as the table opens
 		bool                   g_scrollTo = true;   // bring the chosen frame into view
 		bool                   g_changing = false;  // a frame being swapped on the wall
 		float                  g_changeT = 0.0f;
@@ -565,8 +566,6 @@ namespace Table
 			a_dl->AddLine(ImVec2(b.x - i, b.y - i), ImVec2(b.x - i - bw, b.y - i), br);
 		}
 		// the world behind a full-screen menu: darker, most at the edges
-		float g_blurA = 0.0f;  // the blur behind, easing in as the table opens
-
 		// The world behind: blurred and darkened (Table3D, as SkyrimYacht's), then darker toward the edges. Without the
 		// blur, darker all over instead.
 		void Vignette(ImDrawList* a_dl, float W, float H)
