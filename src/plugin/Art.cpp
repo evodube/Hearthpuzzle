@@ -278,6 +278,16 @@ namespace Art
 
 	void SetInventoryLookup(InventoryLookup a_fn) { g_invLookup = std::move(a_fn); }
 
+	namespace
+	{
+		// a form from this plugin (for the log: only our items' previews are written down)
+		bool IsOurs(const RE::TESForm* a_f)
+		{
+			auto* file = a_f ? a_f->GetFile(0) : nullptr;
+			return file && _stricmp(std::string(file->GetFilename()).c_str(), "Hearthpuzzle.esp") == 0;
+		}
+	}
+
 	// The inventory's 3D preview is its own copy of the item's model: a puzzle shown there gets its picture too
 	void TickInventory()
 	{
@@ -295,10 +305,28 @@ namespace Art
 			if (!model || !m.itemBase) {
 				continue;
 			}
+			// which puzzle it is: a puzzle's inventory art (one model for all of them) may come as the item, so the
+			// model's own object and the reference the inventory made for the item are asked too
 			std::string dds;
 			const char* shape = nullptr;
-			if (!g_invLookup(m.itemBase, dds, shape) || !shape) {
+			auto*       ref = inv->tempRef;
+			const RE::TESForm* asked[3] = { m.itemBase, m.modelObj, ref ? ref->GetBaseObject() : nullptr };
+			const RE::TESForm* found = nullptr;
+			for (const auto* f : asked) {
+				if (f && g_invLookup(f, dds, shape) && shape) {
+					found = f;
+					break;
+				}
+			}
+			if (!found) {
 				dds.clear();  // (not ours, or nothing to show yet)
+			}
+			static std::array<RE::FormID, 3> s_last{};
+			const std::array<RE::FormID, 3>  ids{ asked[0] ? asked[0]->GetFormID() : 0, asked[1] ? asked[1]->GetFormID() : 0, asked[2] ? asked[2]->GetFormID() : 0 };
+			if (ids != s_last && (found || IsOurs(asked[0]) || IsOurs(asked[1]) || IsOurs(asked[2]))) {
+				s_last = ids;
+				spdlog::info("Inventory preview: item {:08X}, model object {:08X}, its reference's base {:08X}: {}", ids[0], ids[1], ids[2],
+					found ? dds : std::string("no puzzle picture"));
 			}
 			auto it = g_invShown.find(model);
 			if (it != g_invShown.end() && it->second == dds) {

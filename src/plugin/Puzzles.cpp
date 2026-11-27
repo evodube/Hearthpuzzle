@@ -719,7 +719,26 @@ namespace Puzzles
 		// itself never opens: the game's book menu is swapped for an empty one for our items (see HookBookMenu).
 		std::atomic<bool> g_bookSkipped{ false };  // our empty book menu stood in this time (its open event is ours)
 
-		void ReadPuzzle(int a_slot, bool a_inWorld)
+		// A puzzle lying in the world, activated: the book menu's Take, which it never gets to show. It goes into the
+		// player's pack, as a stolen item if it isn't theirs. Main thread.
+		void TakePuzzle(RE::ObjectRefHandle a_handle)
+		{
+			auto  ref = a_handle.get();
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!ref || !player || ref->IsDisabled() || ref->IsMarkedForDeletion()) {
+				return;
+			}
+			auto*      item = ref->GetBaseObject();
+			auto*      owner = ref->GetOwner();
+			const bool crime = ref->IsCrimeToActivate();
+			player->PickUpObject(ref.get(), 1, false, true);
+			if (crime && item) {
+				auto* worth = item->As<RE::TESValueForm>();
+				player->StealAlarm(ref.get(), item, 1, worth ? worth->value : 0, owner, true);
+			}
+		}
+
+		void ReadPuzzle(int a_slot, RE::ObjectRefHandle a_inWorld)
 		{
 			if (auto* q = RE::UIMessageQueue::GetSingleton()) {
 				q->AddMessage(RE::BookMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
@@ -731,7 +750,7 @@ namespace Puzzles
 				}
 			}
 			if (a_inWorld) {
-				Art::Notify("Pick it up first, then use it from your inventory");
+				SKSE::GetTaskInterface()->AddTask([a_inWorld] { TakePuzzle(a_inWorld); });
 				return;
 			}
 			SKSE::GetTaskInterface()->AddTask([a_slot] {
@@ -768,6 +787,13 @@ namespace Puzzles
 
 		RE::UI::Create_t* g_bookCreate = nullptr;
 
+		// the puzzle the book menu was opened for, if it's lying in the world (none: from the inventory)
+		RE::ObjectRefHandle WorldTarget()
+		{
+			const auto ref = RE::BookMenu::GetTargetReference();
+			return ref ? ref->GetHandle() : RE::ObjectRefHandle{};
+		}
+
 		RE::IMenu* CreateBookMenu()
 		{
 			const int slot = SlotOf(RE::BookMenu::GetTargetForm());
@@ -775,7 +801,7 @@ namespace Puzzles
 				return g_bookCreate();
 			}
 			g_bookSkipped = true;
-			ReadPuzzle(slot, RE::BookMenu::GetTargetReference() != nullptr);
+			ReadPuzzle(slot, WorldTarget());
 			return new NoBookMenu();
 		}
 
@@ -826,7 +852,7 @@ namespace Puzzles
 					// (only when the book menu couldn't be kept from opening: see ReadPuzzle)
 					const int slot = SlotOf(RE::BookMenu::GetTargetForm());
 					if (slot >= 0) {
-						ReadPuzzle(slot, RE::BookMenu::GetTargetReference() != nullptr);
+						ReadPuzzle(slot, WorldTarget());
 					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
