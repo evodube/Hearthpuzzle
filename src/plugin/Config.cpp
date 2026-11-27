@@ -87,6 +87,7 @@ namespace Config
             ::WritePrivateProfileStringA(a_section, a_key, a_value.c_str(), g_ini.c_str());
 		};
 		auto f = [](float a_v) { return fmt::format("{:.2f}", a_v); };
+		put("General", "iScreenshotKey", fmt::format("0x{:02X}", v.screenshotKey));
 		put("General", "fMouseSpeed", f(v.mouseSpeed));
 		put("General", "fUIScale", f(v.uiScale));
 		put("General", "fSoundVolume", f(v.soundVolume));
