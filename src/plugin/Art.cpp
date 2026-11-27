@@ -270,7 +270,10 @@ namespace Art
 	namespace
 	{
 		InventoryLookup                g_invLookup;
-		std::unordered_set<void*>      g_invDone;  // the inventory's models already given their picture
+		// the picture each of the inventory's models was last given ("" = not ours). Every puzzle shares one inventory
+		// model, and the game keeps it (or the same address) from one puzzle to the next, so a model is painted again
+		// whenever the item it shows wants another picture, not just once
+		std::unordered_map<void*, std::string> g_invShown;
 	}
 
 	void SetInventoryLookup(InventoryLookup a_fn) { g_invLookup = std::move(a_fn); }
@@ -284,22 +287,29 @@ namespace Art
 		}
 		auto& models = inv->GetRuntimeData().loadedModels;
 		if (models.empty()) {
-			g_invDone.clear();
+			g_invShown.clear();
 			return;
 		}
 		for (auto& m : models) {
 			auto* model = m.spModel.get();
-			if (!model || !m.itemBase || g_invDone.contains(model)) {
+			if (!model || !m.itemBase) {
 				continue;
 			}
 			std::string dds;
 			const char* shape = nullptr;
-			if (!g_invLookup(m.itemBase, dds, shape) || dds.empty() || !shape || !Exists(dds)) {
-				g_invDone.insert(model);  // (not ours, or nothing to show yet)
+			if (!g_invLookup(m.itemBase, dds, shape) || !shape) {
+				dds.clear();  // (not ours, or nothing to show yet)
+			}
+			auto it = g_invShown.find(model);
+			if (it != g_invShown.end() && it->second == dds) {
+				continue;
+			}
+			if (dds.empty() || !Exists(dds)) {
+				g_invShown[model] = dds;  // (tried: not looked for again until the item shown changes)
 				continue;
 			}
 			if (ApplyTo(model, dds, shape)) {
-				g_invDone.insert(model);
+				g_invShown[model] = dds;
 			}
 		}
 	}
