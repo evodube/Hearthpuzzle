@@ -33,7 +33,7 @@ FLAT_N = TEX + "flat_n.dds"
 
 # sizes (game units)
 BOX_W, BOX_D, BOX_H = 24.0, 18.0, 6.0          # the box: wide, deep, high
-LID_INSET = 0.7                                  # the picture on the lid, in from its edges
+LID_RIM, RIM_H = 1.4, 0.35                       # the wooden rim round the lid's picture: its width and height
 PIC_L = (64.0, 48.0)                             # the framed picture, lying (w, h); standing is (48, 64)
 BORDER, FRAME_DEPTH, PIC_BACK = 3.6, 2.4, 1.2    # the frame's width, depth, and how far back the picture sits
 BARE_DEPTH = 0.8                                 # a finished puzzle hung with no frame: its board's thickness
@@ -154,9 +154,9 @@ def painted_scene(w, h, seed=3):
 
 
 def box_art(w, h):
-    """The lid: the scene, cut into pieces, in a gold-lined border."""
+    """The lid: the scene, cut into pieces, set in dark walnut with a brass line (as the DLL's MakeLid)."""
     pic = seams(painted_scene(w, h), 8, 6, 11)
-    out = Image.new("RGBA", (w, h), (20, 34, 52, 255))
+    out = Image.new("RGBA", (w, h), (46, 30, 18, 255))
     m = int(w * 0.035)
     out.paste(pic.resize((w - 2 * m, h - 2 * m), Image.LANCZOS), (m, m))
     d = ImageDraw.Draw(out)
@@ -177,6 +177,42 @@ def card(w, h):
     d.line([(0, int(h * 0.40)), (w, int(h * 0.40))], fill=(212, 172, 84), width=2)
     d.line([(0, int(h * 0.60)), (w, int(h * 0.60))], fill=(212, 172, 84), width=2)
     return img.filter(ImageFilter.GaussianBlur(0.5))
+
+
+def oak(w, h, seed=21, joints=False):
+    """The box's wood: honey oak, the grain along u. joints: the sides' look (each face mapped once, v down from the
+    top): the lid's seam a third of the way down, and finger joints at the corners (u = 0 and 1)."""
+    rng = random.Random(seed)
+    img = Image.new("RGB", (w, h))
+    px = img.load()
+    waves = [(rng.uniform(0.5, 2.5), rng.uniform(0, 6.28), rng.uniform(2, 6)) for _ in range(5)]
+    knots = [(rng.uniform(0, w), rng.uniform(0, h), rng.uniform(6, 14)) for _ in range(2)]
+    for y in range(h):
+        for x in range(w):
+            g = y + sum(a * math.sin(x / w * 6.28 * f + p) for f, p, a in waves)
+            for kx, ky, kr in knots:  # the grain bends round a knot
+                d2 = ((x - kx) ** 2 + ((y - ky) * 2.5) ** 2) / (kr * kr)
+                g += 9.0 * math.exp(-d2) * (1 if y > ky else -1)
+            v = 0.5 + 0.5 * math.sin(g * 0.7) * math.sin(g * 0.11 + 2.0)
+            k = 0.72 + 0.28 * v + rng.uniform(-0.04, 0.04)
+            px[x, y] = (int(168 * k), int(112 * k), int(62 * k))
+    d = ImageDraw.Draw(img)
+    if joints:
+        fingers, depth = 6, max(4, w // 40)
+        for i in range(fingers):  # end grain on every other finger, both corners
+            if i % 2:
+                continue
+            y0, y1 = h * i / fingers, h * (i + 1) / fingers
+            for x0, x1 in ((0, depth), (w - 1 - depth, w - 1)):
+                d.rectangle([x0, y0, x1, y1], fill=(118, 76, 40))
+                d.line([(x0, y0), (x1, y0)], fill=(70, 44, 24), width=1)
+                d.line([(x0, y1), (x1, y1)], fill=(70, 44, 24), width=1)
+        for x in (depth, w - 1 - depth):
+            d.line([(x, 0), (x, h)], fill=(80, 50, 27), width=1)
+        seam = int(h * 0.32)  # where the lid sits on the box
+        d.line([(0, seam), (w, seam)], fill=(44, 28, 15), width=2)
+        d.line([(0, seam + 2), (w, seam + 2)], fill=(196, 146, 92), width=1)
+    return img.filter(ImageFilter.GaussianBlur(0.6))
 
 
 def wood(w, h):
@@ -203,6 +239,8 @@ def textures():
     dds(os.path.join(TEXTURES, "picture_blank.dds"), seams(painted_scene(512, 384, 7), 8, 6, 3))
     dds(os.path.join(TEXTURES, "card.dds"), card(256, 256))
     dds(os.path.join(TEXTURES, "wood.dds"), wood(512, 128))
+    dds(os.path.join(TEXTURES, "boxwood.dds"), oak(512, 128, joints=True))
+    dds(os.path.join(TEXTURES, "boxtrim.dds"), oak(512, 64, seed=33))
     art.save(os.path.join(ROOT, "assets", "box_art.png"))
     print("textures written")
 
@@ -228,18 +266,26 @@ def cuboid(m, x0, x1, y0, y1, z0, z1, uscale=None, skip=()):
 
 
 def box_meshes():
-    """The box, bottom at z = 0, centred, its front (where you stand to look at it) toward -Y."""
+    """The wooden box, bottom at z = 0, centred, its front (where you stand to look at it) toward -Y. Its picture is set
+    into the lid inside a raised rim."""
     hx, hy = BOX_W / 2, BOX_D / 2
-    body = nw.Mesh("HPBox", TEX + "card.dds", FLAT_N)
-    body.spec_strength, body.glossiness = 0.25, 20.0
+    body = nw.Mesh("HPBox", TEX + "boxwood.dds", FLAT_N)
+    body.spec_strength, body.glossiness = 0.3, 28.0
     cuboid(body, -hx, hx, -hy, hy, 0.0, BOX_H)
-    # the lid's picture, a hair above the top: seen from the front, its top edge is the far side
+    rim = nw.Mesh("HPBoxRim", TEX + "boxtrim.dds", FLAT_N)
+    rim.spec_strength, rim.glossiness = 0.3, 28.0
+    r, z0, z1 = LID_RIM, BOX_H, BOX_H + RIM_H
+    cuboid(rim, -hx, hx, -hy, -hy + r, z0, z1, uscale=12.0, skip=("-z",))           # front
+    cuboid(rim, -hx, hx, hy - r, hy, z0, z1, uscale=12.0, skip=("-z",))             # back
+    cuboid(rim, -hx, -hx + r, -hy + r, hy - r, z0, z1, uscale=12.0, skip=("-z", "-y", "+y"))  # sides
+    cuboid(rim, hx - r, hx, -hy + r, hy - r, z0, z1, uscale=12.0, skip=("-z", "-y", "+y"))
+    # the lid's picture, set in a hair above the top: seen from the front, its top edge is the far side
     lid = nw.Mesh("HPLid", TEX + "lid_blank.dds", FLAT_N)
     lid.spec_strength, lid.glossiness = 0.35, 30.0
     z = BOX_H + 0.03
-    ix, iy = hx - LID_INSET, hy - LID_INSET
+    ix, iy = hx - r, hy - r
     lid.quad((-ix, -iy, z), (ix, -iy, z), (ix, iy, z), (-ix, iy, z))
-    return [body, lid]
+    return [body, rim, lid]
 
 
 def frame_meshes(portrait):

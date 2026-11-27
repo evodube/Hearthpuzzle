@@ -128,7 +128,9 @@ namespace Puzzles
 			return fmt::format("{:04}{:02}{:02}_{:02}{:02}{:02}_{:04x}", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, salt);
 		}
 
-		std::string LidDds(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_lid.dds"; }
+		// (the wooden box's lid: "_lidw"; a lid made before, for the navy card box, was "_lid" and is made again)
+		std::string LidDds(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_lidw.dds"; }
+		std::string OldLidDds(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_lid.dds"; }
 		std::string FrameDds(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_frame.dds"; }
 
 		int PiecesOf(const Slot& a_s)
@@ -257,6 +259,7 @@ namespace Puzzles
 				if (fs::remove(Art::DataPath(LidDds(a_id)), ec)) {
 					spdlog::info("Puzzle {}: framed, its box art deleted", a_id);
 				}
+				fs::remove(Art::DataPath(OldLidDds(a_id)), ec);
 			}).detach();
 		}
 
@@ -268,14 +271,14 @@ namespace Puzzles
 			std::thread([a_id] {
 				std::this_thread::sleep_for(std::chrono::seconds(5));
 				std::error_code ec;
-				for (const auto& f : { LidDds(a_id), FrameDds(a_id), Art::NormalPath(FrameDds(a_id)) }) {
+				for (const auto& f : { LidDds(a_id), OldLidDds(a_id), FrameDds(a_id), Art::NormalPath(FrameDds(a_id)) }) {
 					fs::remove(Art::DataPath(f), ec);
 				}
 			}).detach();
 		}
 
 		// ------------------------------------------------------------------ textures (worker threads)
-		// The lid: the picture as box art, in a dark card border with a gold line
+		// The lid: the picture as box art, set in dark walnut with a brass line
 		void MakeLid(int a_slot, std::string a_id, std::string a_file)
 		{
 			g_jobs.Run([a_slot, a_id, a_file] {
@@ -289,7 +292,7 @@ namespace Puzzles
 				constexpr int W = 512, H = 384;
 				std::vector<std::uint8_t> lid(static_cast<std::size_t>(W) * H * 4);
 				for (std::size_t i = 0; i < lid.size(); i += 4) {
-					lid[i] = 20, lid[i + 1] = 34, lid[i + 2] = 52, lid[i + 3] = 255;
+					lid[i] = 46, lid[i + 1] = 30, lid[i + 2] = 18, lid[i + 3] = 255;
 				}
 				const int   margin = 16;
 				const float aspect = static_cast<float>(pic.w) / pic.h;
@@ -306,7 +309,7 @@ namespace Puzzles
 				for (int y = 0; y < ph; ++y) {
 					std::memcpy(&lid[(static_cast<std::size_t>(y0 + y) * W + x0) * 4], &fitted[static_cast<std::size_t>(y) * pw * 4], static_cast<std::size_t>(pw) * 4);
 				}
-				// the gold line round it
+				// the brass line round it
 				auto put = [&](int x, int y) {
 					if (x >= 0 && y >= 0 && x < W && y < H) {
 						auto* p = &lid[(static_cast<std::size_t>(y) * W + x) * 4];
@@ -328,6 +331,8 @@ namespace Puzzles
 					spdlog::error("Puzzle {}: can't write {}: {}", a_slot + 1, dds, err);
 					return;
 				}
+				std::error_code ec;
+				fs::remove(Art::DataPath(OldLidDds(a_id)), ec);  // (the card box's lid, if it had one)
 				// the picture's shape, now it's known
 				SKSE::GetTaskInterface()->AddTask([a_slot, a_id, shape = pic.shape, dds] {
 					bool rename = false;
@@ -459,7 +464,7 @@ namespace Puzzles
 			std::error_code ec;
 			if (!s.finished && (!fs::exists(Art::DataPath(LidDds(s.id)), ec) || !s.known)) {
 				MakeLid(a_slot, s.id, s.picture);
-			} else if (s.finished && fs::exists(Art::DataPath(LidDds(s.id)), ec)) {
+			} else if (s.finished && (fs::exists(Art::DataPath(LidDds(s.id)), ec) || fs::exists(Art::DataPath(OldLidDds(s.id)), ec))) {
 				DeleteLidLater(s.id);  // (framed before box art was cleared away)
 			}
 			if (s.finished && !fs::exists(Art::DataPath(FrameDds(s.id)), ec)) {
