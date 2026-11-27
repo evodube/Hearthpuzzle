@@ -726,12 +726,16 @@ namespace Puzzles
 			auto  ref = a_handle.get();
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			if (!ref || !player || ref->IsDisabled() || ref->IsMarkedForDeletion()) {
-				return;
+				return;  // (taken already: the activation and the book menu both ask)
 			}
 			auto*      item = ref->GetBaseObject();
 			auto*      owner = ref->GetOwner();
 			const bool crime = ref->IsCrimeToActivate();
+			const auto before = item ? CountIn(player, item) : 0;
 			player->PickUpObject(ref.get(), 1, false, true);
+			const auto after = item ? CountIn(player, item) : 0;
+			spdlog::info("Puzzle {:08X} picked up from the world: {}{}", ref->GetFormID(), after > before ? "in your pack" : "NOT taken",
+				crime ? " (stolen)" : "");
 			if (crime && item) {
 				auto* worth = item->As<RE::TESValueForm>();
 				player->StealAlarm(ref.get(), item, 1, worth ? worth->value : 0, owner, true);
@@ -865,6 +869,14 @@ namespace Puzzles
 				}
 				auto  target = a_event->objectActivated;
 				auto* base = target->GetBaseObject();
+				// a puzzle lying in the world (dropped, or for sale on a counter): taken, as the book menu's Take would,
+				// without waiting for the book menu (which a book mod may have replaced)
+				if (const int item = SlotOf(base); item >= 0) {
+					spdlog::info("Puzzle {} activated in the world ({:08X})", item + 1, target->GetFormID());
+					const auto handle = target->GetHandle();
+					SKSE::GetTaskInterface()->AddTask([handle] { TakePuzzle(handle); });
+					return RE::BSEventNotifyControl::kContinue;
+				}
 				if (!base || (base != g_box && FrameIndexOf(base) < 0 && BareShapeOf(base) < 0)) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
