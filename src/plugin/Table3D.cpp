@@ -150,6 +150,40 @@ float4 PSFrame(PSIn i) : SV_Target
 	}
 	return float4(Gam(Light(alb, n, i.wpos, 1, 0.22, 36)), 1);
 }
+
+// ---- the world behind, blurred (as SkyrimYacht's): a quarter-size copy, blurred both ways twice, drawn back darker
+struct FSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+FSOut VSFull(uint id : SV_VertexID)
+{
+	FSOut o;
+	o.uv = float2((id << 1) & 2, id & 2);
+	o.pos = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1);
+	return o;
+}
+cbuffer PassCB : register(b2) { float4 passArgs; };  // xy texel, z amount, w direction
+float4 PSDown(FSOut i) : SV_Target
+{
+	float2 t = passArgs.xy;
+	float3 c = picTex.Sample(samClamp, i.uv + t * float2(-1, -1)).rgb + picTex.Sample(samClamp, i.uv + t * float2(1, -1)).rgb +
+	           picTex.Sample(samClamp, i.uv + t * float2(-1, 1)).rgb + picTex.Sample(samClamp, i.uv + t * float2(1, 1)).rgb;
+	return float4(c * 0.25, 1);
+}
+float4 PSBlur(FSOut i) : SV_Target
+{
+	const float w[5] = { 0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216 };
+	float2 d = passArgs.w > 0.5 ? float2(0, passArgs.y) : float2(passArgs.x, 0);
+	float3 c = picTex.Sample(samClamp, i.uv).rgb * w[0];
+	[unroll] for (int k = 1; k < 5; k++)
+		c += (picTex.Sample(samClamp, i.uv + d * k * 1.6).rgb + picTex.Sample(samClamp, i.uv - d * k * 1.6).rgb) * w[k];
+	return float4(c, 1);
+}
+float4 PSBack(FSOut i) : SV_Target
+{
+	float3 c = picTex.Sample(samClamp, i.uv).rgb;
+	float  l = dot(c, float3(0.299, 0.587, 0.114));
+	c = lerp(float3(l, l, l), c, 0.72) * 0.62;
+	return float4(c, passArgs.z);
+}
 )";
 
 		struct Vertex
@@ -186,6 +220,22 @@ float4 PSFrame(PSIn i) : SV_Target
 		ID3D11SamplerState*      g_sWrap = nullptr;
 		ID3D11SamplerState*      g_sShadow = nullptr;
 		ID3D11SamplerState*      g_sClamp = nullptr;
+		ID3D11VertexShader*      g_vsFull = nullptr;
+		ID3D11PixelShader*       g_psDown = nullptr;
+		ID3D11PixelShader*       g_psBlur = nullptr;
+		ID3D11PixelShader*       g_psBack = nullptr;
+		ID3D11Buffer*            g_cbPass = nullptr;
+		ID3D11BlendState*        g_bsAlpha = nullptr;
+		ID3D11DepthStencilState* g_dssOff = nullptr;
+		// the blur's: the frame's copy and two quarter-size targets
+		ID3D11Texture2D*          g_bg = nullptr;
+		ID3D11ShaderResourceView* g_bgSrv = nullptr;
+		ID3D11Texture2D*          g_q[2]{};
+		ID3D11RenderTargetView*   g_qRtv[2]{};
+		ID3D11ShaderResourceView* g_qSrv[2]{};
+		UINT                      g_blurW = 0, g_blurH = 0;
+		DXGI_FORMAT               g_blurFmt = DXGI_FORMAT_UNKNOWN;
+		float                     g_blurAmount = 0.0f;
 
 		// the depth for the main pass (the back buffer's size) and the shadow map
 		ID3D11DepthStencilView*   g_dsv = nullptr;
@@ -261,6 +311,20 @@ float4 PSFrame(PSIn i) : SV_Target
 			ID3DBlob* pp = Compile("PSPiece", "ps_5_0");
 			ID3DBlob* pc = Compile("PSCanvas", "ps_5_0");
 			ID3DBlob* pf = Compile("PSFrame", "ps_5_0");
+			ID3DBlob* vf = Compile("VSFull", "vs_5_0");
+			ID3DBlob* pd = Compile("PSDown", "ps_5_0");
+			ID3DBlob* pb = Compile("PSBlur", "ps_5_0");
+			ID3DBlob* pk = Compile("PSBack", "ps_5_0");
+			if (vf && pd && pb && pk) {
+				g_dev->CreateVertexShader(vf->GetBufferPointer(), vf->GetBufferSize(), nullptr, &g_vsFull);
+				g_dev->CreatePixelShader(pd->GetBufferPointer(), pd->GetBufferSize(), nullptr, &g_psDown);
+				g_dev->CreatePixelShader(pb->GetBufferPointer(), pb->GetBufferSize(), nullptr, &g_psBlur);
+				g_dev->CreatePixelShader(pk->GetBufferPointer(), pk->GetBufferSize(), nullptr, &g_psBack);
+			}
+			SafeRelease(vf);
+			SafeRelease(pd);
+			SafeRelease(pb);
+			SafeRelease(pk);
 			bool ok = vs && vss && pp && pc && pf;
 			if (ok) {
 				ok = SUCCEEDED(g_dev->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &g_vs)) &&
@@ -296,6 +360,8 @@ float4 PSFrame(PSIn i) : SV_Target
 			g_dev->CreateBuffer(&bd, nullptr, &g_cbFrame);
 			bd.ByteWidth = sizeof(DrawCB);
 			g_dev->CreateBuffer(&bd, nullptr, &g_cbDraw);
+			bd.ByteWidth = 16;
+			g_dev->CreateBuffer(&bd, nullptr, &g_cbPass);
 
 			D3D11_RASTERIZER_DESC rd{};
 			rd.FillMode = D3D11_FILL_SOLID;
@@ -319,6 +385,16 @@ float4 PSFrame(PSIn i) : SV_Target
 			D3D11_BLEND_DESC bld{};
 			bld.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 			g_dev->CreateBlendState(&bld, &g_bs);
+			bld.RenderTarget[0].BlendEnable = TRUE;
+			bld.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+			bld.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+			bld.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+			bld.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+			bld.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+			bld.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+			g_dev->CreateBlendState(&bld, &g_bsAlpha);
+			D3D11_DEPTH_STENCIL_DESC off{};
+			g_dev->CreateDepthStencilState(&off, &g_dssOff);
 
 			D3D11_SAMPLER_DESC sd{};
 			sd.Filter = D3D11_FILTER_ANISOTROPIC;
@@ -888,6 +964,155 @@ float4 PSFrame(PSIn i) : SV_Target
 			SafeRelease(oldDsv);
 		}
 
+		DXGI_FORMAT Typed(DXGI_FORMAT a_f)
+		{
+			switch (a_f) {
+			case DXGI_FORMAT_R8G8B8A8_TYPELESS: return DXGI_FORMAT_R8G8B8A8_UNORM;
+			case DXGI_FORMAT_B8G8R8A8_TYPELESS: return DXGI_FORMAT_B8G8R8A8_UNORM;
+			case DXGI_FORMAT_B8G8R8X8_TYPELESS: return DXGI_FORMAT_B8G8R8X8_UNORM;
+			case DXGI_FORMAT_R10G10B10A2_TYPELESS: return DXGI_FORMAT_R10G10B10A2_UNORM;
+			case DXGI_FORMAT_R16G16B16A16_TYPELESS: return DXGI_FORMAT_R16G16B16A16_FLOAT;
+			default: return a_f;
+			}
+		}
+
+		void FreeBlur()
+		{
+			SafeRelease(g_bgSrv);
+			SafeRelease(g_bg);
+			for (int k = 0; k < 2; ++k) {
+				SafeRelease(g_qSrv[k]);
+				SafeRelease(g_qRtv[k]);
+				SafeRelease(g_q[k]);
+			}
+			g_blurW = g_blurH = 0;
+		}
+
+		bool BlurTargets(const D3D11_TEXTURE2D_DESC& a_back)
+		{
+			if (g_bg && g_blurW == a_back.Width && g_blurH == a_back.Height && g_blurFmt == a_back.Format) {
+				return true;
+			}
+			FreeBlur();
+			D3D11_TEXTURE2D_DESC bd = a_back;
+			bd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			bd.MiscFlags = 0;
+			bd.CPUAccessFlags = 0;
+			bd.Usage = D3D11_USAGE_DEFAULT;
+			bd.SampleDesc = { 1, 0 };
+			bd.MipLevels = bd.ArraySize = 1;
+			D3D11_SHADER_RESOURCE_VIEW_DESC sv{};
+			sv.Format = Typed(a_back.Format);
+			sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+			sv.Texture2D.MipLevels = 1;
+			bool ok = SUCCEEDED(g_dev->CreateTexture2D(&bd, nullptr, &g_bg)) && SUCCEEDED(g_dev->CreateShaderResourceView(g_bg, &sv, &g_bgSrv));
+			D3D11_TEXTURE2D_DESC qd{};
+			qd.Width = (std::max)(1u, a_back.Width / 4);
+			qd.Height = (std::max)(1u, a_back.Height / 4);
+			qd.MipLevels = qd.ArraySize = 1;
+			qd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+			qd.SampleDesc.Count = 1;
+			qd.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+			for (int k = 0; k < 2 && ok; ++k) {
+				ok = SUCCEEDED(g_dev->CreateTexture2D(&qd, nullptr, &g_q[k])) && SUCCEEDED(g_dev->CreateRenderTargetView(g_q[k], nullptr, &g_qRtv[k])) &&
+				     SUCCEEDED(g_dev->CreateShaderResourceView(g_q[k], nullptr, &g_qSrv[k]));
+			}
+			if (!ok) {
+				spdlog::warn("Table3D: no blur behind the table (back buffer format {})", static_cast<int>(a_back.Format));
+				FreeBlur();
+				return false;
+			}
+			g_blurW = a_back.Width;
+			g_blurH = a_back.Height;
+			g_blurFmt = a_back.Format;
+			return true;
+		}
+
+		void FullScreen(ID3D11RenderTargetView* a_rtv, UINT a_w, UINT a_h, ID3D11PixelShader* a_ps, ID3D11ShaderResourceView* a_src, const float (&a_pass)[4],
+			ID3D11BlendState* a_bs)
+		{
+			D3D11_VIEWPORT vp{ 0, 0, static_cast<float>(a_w), static_cast<float>(a_h), 0, 1 };
+			g_ctx->RSSetViewports(1, &vp);
+			g_ctx->OMSetRenderTargets(1, &a_rtv, nullptr);
+			const float bf[4] = {};
+			g_ctx->OMSetBlendState(a_bs, bf, 0xFFFFFFFF);
+			D3D11_MAPPED_SUBRESOURCE m{};
+			if (SUCCEEDED(g_ctx->Map(g_cbPass, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+				std::memcpy(m.pData, a_pass, 16);
+				g_ctx->Unmap(g_cbPass, 0);
+			}
+			g_ctx->PSSetConstantBuffers(2, 1, &g_cbPass);
+			g_ctx->PSSetShader(a_ps, nullptr, 0);
+			g_ctx->PSSetShaderResources(0, 1, &a_src);
+			g_ctx->Draw(3, 0);
+			ID3D11ShaderResourceView* none = nullptr;
+			g_ctx->PSSetShaderResources(0, 1, &none);
+		}
+
+		// The game's frame, blurred and darkened, drawn back over itself (before anything of ours)
+		void RenderBlur()
+		{
+			if (!g_ok || !g_vsFull || !g_psDown || !g_psBlur || !g_psBack || g_blurAmount <= 0.001f) {
+				return;
+			}
+			ID3D11RenderTargetView* rtv = nullptr;
+			ID3D11DepthStencilView* oldDsv = nullptr;
+			g_ctx->OMGetRenderTargets(1, &rtv, &oldDsv);
+			if (!rtv) {
+				SafeRelease(oldDsv);
+				return;
+			}
+			ID3D11Resource* res = nullptr;
+			rtv->GetResource(&res);
+			D3D11_TEXTURE2D_DESC td{};
+			if (res) {
+				static_cast<ID3D11Texture2D*>(res)->GetDesc(&td);
+			}
+			UINT           nvp = 1;
+			D3D11_VIEWPORT oldVp{};
+			g_ctx->RSGetViewports(&nvp, &oldVp);
+			if (res && td.Width && BlurTargets(td)) {
+				if (td.SampleDesc.Count > 1) {
+					g_ctx->ResolveSubresource(g_bg, 0, res, 0, Typed(td.Format));
+				} else {
+					g_ctx->CopyResource(g_bg, res);
+				}
+				const UINT qw = (std::max)(1u, td.Width / 4), qh = (std::max)(1u, td.Height / 4);
+				g_ctx->IASetInputLayout(nullptr);
+				g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+				g_ctx->VSSetShader(g_vsFull, nullptr, 0);
+				g_ctx->GSSetShader(nullptr, nullptr, 0);
+				g_ctx->RSSetState(g_rs);
+				g_ctx->OMSetDepthStencilState(g_dssOff, 0);
+				ID3D11SamplerState* samp[3] = { g_sWrap, g_sShadow, g_sClamp };
+				g_ctx->PSSetSamplers(0, 3, samp);
+				const float down[4] = { 1.0f / td.Width, 1.0f / td.Height, 0, 0 };
+				FullScreen(g_qRtv[0], qw, qh, g_psDown, g_bgSrv, down, g_bs);
+				for (int k = 0; k < 2; ++k) {
+					const float h[4] = { 1.0f / qw, 1.0f / qh, 0, 0 }, v[4] = { 1.0f / qw, 1.0f / qh, 0, 1 };
+					FullScreen(g_qRtv[1], qw, qh, g_psBlur, g_qSrv[0], h, g_bs);
+					FullScreen(g_qRtv[0], qw, qh, g_psBlur, g_qSrv[1], v, g_bs);
+				}
+				const float b[4] = { 0, 0, g_blurAmount, 0 };
+				FullScreen(rtv, td.Width, td.Height, g_psBack, g_qSrv[0], b, g_bsAlpha);
+			}
+			SafeRelease(res);
+			g_ctx->OMSetRenderTargets(1, &rtv, oldDsv);
+			g_ctx->RSSetViewports(1, &oldVp);
+			SafeRelease(rtv);
+			SafeRelease(oldDsv);
+		}
+
+		void BlurCallback(const ImDrawList*, const ImDrawCmd*)
+		{
+			__try {
+				RenderBlur();
+			} __except (Overlay::SehFilter(GetExceptionInformation(), "Table3D blur")) {
+				g_blurAmount = 0.0f;
+				g_vsFull = nullptr;  // (no blur from now on)
+			}
+		}
+
 		void Callback(const ImDrawList*, const ImDrawCmd*)
 		{
 			__try {
@@ -1009,6 +1234,17 @@ float4 PSFrame(PSIn i) : SV_Target
 		a_x = g_eye.x;
 		a_y = g_eye.y;
 		a_z = g_eye.z;
+	}
+
+	bool DrawBlur(ImDrawList* a_dl, float a_amount)
+	{
+		if (!Init() || !g_vsFull || a_amount <= 0.001f) {
+			return false;
+		}
+		g_blurAmount = std::clamp(a_amount, 0.0f, 1.0f);
+		a_dl->AddCallback(BlurCallback, nullptr);
+		a_dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+		return true;
 	}
 
 	float PieceHeight(const jig::Puzzle& a_pz) { return (std::min)(a_pz.CellW(), a_pz.CellH()) * 0.07f; }

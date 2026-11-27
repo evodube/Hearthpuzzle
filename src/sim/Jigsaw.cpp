@@ -356,6 +356,37 @@ namespace jig
 		return -1;
 	}
 
+	bool Puzzle::IsHome(int a_group) const
+	{
+		if (a_group < 0 || a_group >= static_cast<int>(groups_.size()) || !groups_[a_group].alive) {
+			return false;
+		}
+		const auto& p = groups_[a_group].pos;
+		return p.x == 0.0f && p.y == 0.0f;  // (Drop puts it exactly there)
+	}
+
+	int Puzzle::LoosePieceAt(V2 a_p) const
+	{
+		const auto order = DrawOrder();
+		for (auto it = order.rbegin(); it != order.rend(); ++it) {
+			if (IsHome(*it)) {
+				continue;  // (in place: it stays; what's under the pointer may be a loose one lying on it)
+			}
+			const auto& g = groups_[*it];
+			for (const int i : g.pieces) {
+				const auto& p = pieces_[i];
+				const V2    l = Sub(a_p, Add(g.pos, p.home));
+				if (l.x < p.bmin.x || l.y < p.bmin.y || l.x > p.bmax.x || l.y > p.bmax.y) {
+					continue;
+				}
+				if (Inside(p.outline, l)) {
+					return i;
+				}
+			}
+		}
+		return -1;
+	}
+
 	void Puzzle::Raise(int a_group)
 	{
 		if (a_group >= 0 && a_group < static_cast<int>(groups_.size())) {
@@ -462,7 +493,7 @@ namespace jig
 		};
 		std::vector<int> edges;
 		for (std::size_t g = 0; g < groups_.size(); ++g) {
-			if (groups_[g].alive && groups_[g].pieces.size() == 1 && pieces_[groups_[g].pieces[0]].edge) {
+			if (groups_[g].alive && groups_[g].pieces.size() == 1 && pieces_[groups_[g].pieces[0]].edge && !IsHome(static_cast<int>(g))) {
 				edges.push_back(static_cast<int>(g));
 			}
 		}
@@ -496,7 +527,7 @@ namespace jig
 		std::vector<V2>  holes;
 		for (std::size_t g = 0; g < groups_.size(); ++g) {
 			const bool edge = std::find(edges.begin(), edges.end(), static_cast<int>(g)) != edges.end();
-			if (groups_[g].alive && groups_[g].pieces.size() == 1 && !edge && onSpot(centre(static_cast<int>(g)))) {
+			if (groups_[g].alive && groups_[g].pieces.size() == 1 && !edge && !IsHome(static_cast<int>(g)) && onSpot(centre(static_cast<int>(g)))) {
 				inWay.push_back(static_cast<int>(g));
 			}
 		}

@@ -197,6 +197,34 @@ namespace
 		CHECK(pz.Placed() == c * r);
 		CHECK(pz.Groups()[pz.DrawOrder()[0]].pos.x == 0.0f);
 	}
+
+	// A piece put in its place on the board stays there: it can't be picked up (it's still joined onto), and gathering
+	// the edges leaves it be
+	void TestHomeStays()
+	{
+		jig::Puzzle pz;
+		pz.Cut(8, 6, 1000.0f, 750.0f, 7);
+		pz.Scatter(7);
+		const auto& ps = pz.Pieces();
+		const int   g0 = ps[0].group;
+		const auto  p0 = pz.Groups()[g0].pos;
+		pz.MoveGroup(g0, { -p0.x + pz.SnapReach() * 0.3f, -p0.y });
+		pz.Drop(g0);
+		const int h = ps[0].group;
+		CHECK(pz.IsHome(h));
+		const jig::V2 mid{ ps[0].home.x + pz.CellW() * 0.5f, ps[0].home.y + pz.CellH() * 0.5f };
+		CHECK(pz.PieceAt(mid) == 0);
+		CHECK(pz.LoosePieceAt(mid) == -1);
+		// its neighbour, dropped close by: joins it, and the two stay where they are
+		const int g1 = ps[1].group;
+		const auto p1 = pz.Groups()[g1].pos;
+		pz.MoveGroup(g1, { -p1.x - pz.SnapReach() * 0.4f, -p1.y + pz.SnapReach() * 0.2f });
+		pz.Drop(g1);
+		CHECK(ps[0].group == ps[1].group);
+		CHECK(pz.IsHome(ps[0].group));
+		pz.GatherEdges();
+		CHECK(pz.IsHome(ps[0].group));
+	}
 }
 
 int main()
@@ -208,6 +236,7 @@ int main()
 	TestCut(20, 15, 1000.0f, 750.0f);
 	TestCut(26, 19, 1000.0f, 750.0f);
 	TestScatterAndSolve();
+	TestHomeStays();
 	if (g_failed) {
 		std::printf("%d check(s) failed\n", g_failed);
 		return 1;

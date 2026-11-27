@@ -418,6 +418,7 @@ namespace Table
 				g_slotBare = v.bare;
 				g_defaultStyle = v.defaultStyle >= 0 ? v.defaultStyle : v.style;
 				g_autoFramed = false;
+				g_blurA = 0.0f;
 				if (a_mode == Mode::Hang && v.bare) {
 					g_pick = Frames::StyleCount(v.shape);  // (no frame, as it was)
 				}
@@ -564,10 +565,16 @@ namespace Table
 			a_dl->AddLine(ImVec2(b.x - i, b.y - i), ImVec2(b.x - i - bw, b.y - i), br);
 		}
 		// the world behind a full-screen menu: darker, most at the edges
+		float g_blurA = 0.0f;  // the blur behind, easing in as the table opens
+
+		// The world behind: blurred and darkened (Table3D, as SkyrimYacht's), then darker toward the edges. Without the
+		// blur, darker all over instead.
 		void Vignette(ImDrawList* a_dl, float W, float H)
 		{
+			g_blurA = (std::min)(1.0f, g_blurA + ImGui::GetIO().DeltaTime * 4.0f);
+			const bool  blurred = Table3D::DrawBlur(a_dl, g_blurA);
 			const ImU32 b = kBlack, t = Alpha(kBlack, 0.0f);
-			a_dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), Alpha(b, 0.42f));
+			a_dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), Alpha(b, blurred ? 0.12f : 0.42f));
 			a_dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(W, H * 0.14f), Alpha(b, 0.45f), Alpha(b, 0.45f), t, t);
 			a_dl->AddRectFilledMultiColor(ImVec2(0, H * 0.72f), ImVec2(W, H), t, t, Alpha(b, 0.7f), Alpha(b, 0.7f));
 			a_dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(W * 0.3f, H), Alpha(b, 0.45f), t, t, Alpha(b, 0.45f));
@@ -1197,7 +1204,7 @@ namespace Table
 			}
 			// a piece picked up, dragged, put down
 			if (!overUi && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-				const int i = g_puzzle.PieceAt(mouse);
+				const int i = g_puzzle.LoosePieceAt(mouse);  // (one in its place stays there)
 				if (i >= 0) {
 					g_drag = g_puzzle.Pieces()[i].group;
 					g_puzzle.Raise(g_drag);

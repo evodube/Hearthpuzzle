@@ -70,6 +70,9 @@ namespace jig
 
 		// The topmost piece under a point on the table, or -1
 		int  PieceAt(V2 a_p) const;
+		// ...that can be picked up: one put in its place on the board stays there (it can still be joined)
+		int  LoosePieceAt(V2 a_p) const;
+		bool IsHome(int a_group) const;  // in its place on the board
 		// A group picked up: drawn on top from now on
 		void Raise(int a_group);
 		void MoveGroup(int a_group, V2 a_delta);

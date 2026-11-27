@@ -48,6 +48,10 @@ namespace Table3D
 
 	float PieceHeight(const jig::Puzzle& a_puzzle);  // the top of a piece lying flat
 
+	// The world behind blurred, darkened and a little greyed (as SkyrimYacht's menus), a_amount 0..1: first in a_dl,
+	// before anything else is drawn. False if it can't be (then nothing's added).
+	bool DrawBlur(ImDrawList* a_dl, float a_amount);
+
 	extern const char* const kSurfaceNames[];
 	extern const int         kSurfaceCount;
 }
