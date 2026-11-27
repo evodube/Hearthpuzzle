@@ -94,7 +94,7 @@ def main():
         count += 1
 
     stats = b""
-    for fid, edid, stem in ((ID_ART_BOX, "HP_BoxItemArt", "BoxItem"), (ID_ART_FRAME, "HP_FrameItemArt", "FrameItem")):
+    for fid, edid, stem in ((ID_ART_BOX, "HP_BoxItemArt", "BoxItemInv"), (ID_ART_FRAME, "HP_FrameItemArt", "FrameItemInv")):
         stats += record("STAT", OWN | fid, sub("EDID", zstr(edid)) + obnd(stem) + model(stem) + sub("DNAM", f32(90.0) + u32(0)))
         count += 1
 

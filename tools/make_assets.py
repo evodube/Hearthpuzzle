@@ -8,6 +8,10 @@
   Data/meshes/Hearthpuzzle/BoxItem.nif        the same box as an item (falls and rolls: clutter collision)
   Data/meshes/Hearthpuzzle/FrameItem.nif      a framed puzzle as an item in your pack (on a wall it hangs in one of
                                               Hearthframe's frames: see tools/frames.py)
+  Data/meshes/Hearthpuzzle/BoxItemInv.nif     the box as the inventory shows it: stood up, its lid toward you
+  Data/meshes/Hearthpuzzle/FrameItemInv.nif   the framed puzzle as the inventory shows it: its front toward you
+                                              (the inventory looks at a model's -Y side, its front, and BoxItem.nif
+                                              lies flat while FrameItem.nif faces +Y)
   Data/textures/Hearthpuzzle/*.dds            the box's card, the frame's wood, the art shown before the DLL's is on
 
 and tools/bounds.json (each mesh's bounds, for the plugin's OBND). Units are game units (about 1.4 cm), z up.
@@ -275,6 +279,28 @@ def bare_meshes(w, h):
     return [edge, pic]
 
 
+def turned(meshes, rot):
+    """Copies of meshes with every vertex (position, normal, tangent, bitangent) put through rot."""
+    out = []
+    for m in meshes:
+        c = nw.Mesh(m.name, m.texture, m.normal_map, m.flags)
+        c.__dict__.update({k: v for k, v in m.__dict__.items() if k not in ("verts", "tris")})
+        c.verts = [(rot(p), uv, rot(n), rot(t), rot(b)) for p, uv, n, t, b in m.verts]
+        c.tris = list(m.tris)
+        out.append(c)
+    return out
+
+
+def stood_up(p):
+    """Tipped forward about X so +Z (the lid) faces -Y and the far side (+Y) goes up; centred on the box's height."""
+    return (p[0], -p[2], p[1])
+
+
+def turned_round(p):
+    """Half a turn about Z: +Y (the frame's front) faces -Y."""
+    return (-p[0], -p[1], p[2])
+
+
 def bbox(meshes):
     P = [v[0] for m in meshes for v in m.verts]
     return [min(p[i] for p in P) for i in range(3)], [max(p[i] for p in P) for i in range(3)]
@@ -306,6 +332,9 @@ def main():
     write("BoxItem", box, collision(box, dynamic=True, mass=0.6))
     land = frame_meshes(False)
     write("FrameItem", land, collision(land, dynamic=True, mass=1.5))
+    # the inventory art (STAT, no collision): the same models, turned so the inventory shows the picture
+    write("BoxItemInv", turned(box, stood_up), None)
+    write("FrameItemInv", turned(land, turned_round), None)
     for shape, w, h in BARE_SHAPES:
         bare = bare_meshes(w, h)
         write(os.path.join("Frames", shape + "_Bare"), bare, collision(bare, dynamic=False))
