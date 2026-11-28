@@ -40,6 +40,7 @@ namespace Lang
 		{ "$HP_ShotNotSaved", "Hearthpuzzle: the screenshot couldn't be saved (see Hearthpuzzle.log)" },
 		{ "$HP_RecordMissing", "Hearthpuzzle: a record is missing - is Hearthpuzzle.esp enabled?" },
 		{ "$HP_CouldntPut", "Hearthpuzzle: it couldn't be put here" },
+		{ "$HP_MeshesMissing", "Hearthpuzzle: its meshes are missing - reinstall it (see Hearthpuzzle.log)" },
 		{ "$HP_AimNearer", "Aim at a table or the floor nearer you" },
 		{ "$HP_AimWall", "Nothing in reach - aim at a wall nearer you" },
 		{ "$HP_NotOnSomeone", "Not on someone" },

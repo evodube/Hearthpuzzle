@@ -69,6 +69,18 @@ namespace Puzzles
 		std::array<RE::TESBoundObject*, Frames::kShapeCount> g_bare{};  // a finished puzzle with no frame, per shape
 		RE::TESObjectSTAT* g_artBox = nullptr;    // the inventory's picture of a puzzle: its box
 		RE::TESObjectSTAT* g_artFrame = nullptr;  // ...framed
+
+		// The mod's meshes, found (loose or in an archive) when the game's data loaded. One missing (a broken install)
+		// must not crash the game: the inventory's 3D preview of a puzzle can't draw a model that isn't there, so a
+		// puzzle whose meshes are missing shows a plain vanilla book instead, and the player is told to reinstall.
+		bool        g_haveBoxItem = true, g_haveBoxInv = true, g_haveFrameItem = true, g_meshesOk = true;
+		std::string g_fallbackModel;  // (a vanilla book's)
+
+		bool MeshThere(const char* a_path)
+		{
+			RE::BSResourceNiBinaryStream stream(std::string("meshes\\") + a_path);
+			return stream.good();
+		}
 		RE::BGSKeyword*                                g_clutter = nullptr;
 		RE::BGSKeyword*                                g_npc = nullptr;
 		std::mt19937                                   g_rng{ std::random_device{}() };
@@ -198,10 +210,15 @@ namespace Puzzles
 			}
 			book->fullName = name.c_str();
 			book->value = value;
-			book->SetModel(finished ? kFrameItemModel : kBoxItemModel);
-			if (auto* art = finished ? g_artFrame : g_artBox) {
-				book->inventoryModel = art;  // (what the inventory shows)
+			const bool have = finished ? g_haveFrameItem : g_haveBoxItem;
+			if (have || g_fallbackModel.empty()) {
+				book->SetModel(finished ? kFrameItemModel : kBoxItemModel);
+			} else {
+				book->SetModel(g_fallbackModel.c_str());  // (its mesh is missing: a vanilla book, not a crash)
 			}
+			auto*      art = finished ? g_artFrame : g_artBox;
+			const bool artThere = finished ? g_haveFrameItem : g_haveBoxInv;  // (FrameItem.nif; BoxItemInv.nif)
+			book->inventoryModel = art && artThere ? art : nullptr;  // (what the inventory shows)
 		}
 
 		// A puzzle's picture, found again if it's been renamed or moved: its file is checked against its fingerprint and,
@@ -1062,6 +1079,35 @@ namespace Puzzles
 			}
 			if (found < Frames::kFrameCount) {
 				spdlog::warn("Frame meshes: only {} of {} in Data\\meshes\\Hearthpuzzle\\Frames (reinstall Hearthpuzzle)", found, Frames::kFrameCount);
+				g_meshesOk = false;
+			}
+		}
+		// the box's and the items' meshes: a missing one swapped for a vanilla book (see g_haveBoxItem)
+		{
+			const bool box = MeshThere("Hearthpuzzle\\Box.nif");
+			g_haveBoxItem = MeshThere(kBoxItemModel);
+			g_haveBoxInv = MeshThere("Hearthpuzzle\\BoxItemInv.nif");
+			g_haveFrameItem = MeshThere(kFrameItemModel);
+			if (!box || !g_haveBoxItem || !g_haveBoxInv || !g_haveFrameItem) {
+				g_meshesOk = false;
+				spdlog::error("Meshes missing in Data\\meshes\\Hearthpuzzle:{}{}{}{} - reinstall Hearthpuzzle (puzzles show as a plain book meanwhile)",
+					box ? "" : " Box.nif", g_haveBoxItem ? "" : " BoxItem.nif", g_haveBoxInv ? "" : " BoxItemInv.nif", g_haveFrameItem ? "" : " FrameItem.nif");
+				for (auto* b : dh->GetFormArray<RE::TESObjectBOOK>()) {  // (a vanilla book's model, to stand in)
+					if (b && b->GetFile(0) && b->GetFile(0)->GetFilename() == "Skyrim.esm" && b->GetModel() && *b->GetModel() && MeshThere(b->GetModel())) {
+						g_fallbackModel = b->GetModel();
+						break;
+					}
+				}
+				for (int i = 0; i < EspIds::kSlots; ++i) {  // (every puzzle item, used or not: the plugin gave them all the box)
+					if (auto* book = g_books[i]) {
+						if (!g_haveBoxInv || !g_haveFrameItem) {
+							book->inventoryModel = nullptr;
+						}
+						if (!g_haveBoxItem && !g_fallbackModel.empty()) {
+							book->SetModel(g_fallbackModel.c_str());
+						}
+					}
+				}
 			}
 		}
 		return g_box && frames == Frames::kFrameCount && books == EspIds::kSlots;
@@ -1096,6 +1142,9 @@ namespace Puzzles
 			used += s.used ? 1 : 0;
 		}
 		spdlog::info("Game loaded: {} puzzle(s), {} in the world", used, placed.size());
+		if (!g_meshesOk) {
+			Art::Notify(Lang::T("$HP_MeshesMissing"));
+		}
 	}
 
 	void Tick() { Art::Tick(); }
