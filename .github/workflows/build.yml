@@ -26,6 +26,11 @@ jobs:
           mkdir -p build
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -o build/jigsaw_test tests/jigsaw_test.cpp src/sim/Jigsaw.cpp
           ./build/jigsaw_test
+      - name: Translations (every key the code uses is in the English; the generated files are up to date)
+        run: |
+          python3 tools/make_lang.py --check
+          python3 tools/make_lang.py
+          git diff --exit-code -- Data/Interface src/plugin/LangEnglish.h || (echo "Run python3 tools/make_lang.py and commit what it writes" && exit 1)
 
   plugin:
     runs-on: windows-2022
@@ -160,7 +165,7 @@ jobs:
           Copy-Item build/Release/Hearthpuzzle.dll "$out/Data/SKSE/Plugins/"
           Copy-Item Hearthpuzzle.ini "$out/Data/SKSE/Plugins/"
           Copy-Item Hearthpuzzle.esp "$out/Data/"
-          Copy-Item -Recurse Data/meshes, Data/textures "$out/Data/"
+          Copy-Item -Recurse Data/meshes, Data/textures, Data/Interface "$out/Data/"
           Copy-Item assets/fonts/* "$p/Fonts/"
           Copy-Item assets/sounds/* "$p/Sounds/"
           Copy-Item assets/music/* "$p/Music/"
@@ -169,6 +174,7 @@ jobs:
           Copy-Item "assets/download/Put your pictures here.txt" "$p/Images/"
           Copy-Item LICENSE.txt "$p/"
           Copy-Item assets/download/README.txt "$p/"
+          Copy-Item assets/download/TRANSLATING.txt "$p/"
 
       - name: Publish package to dist branch
         if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[dist]')

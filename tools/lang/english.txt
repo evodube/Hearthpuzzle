@@ -1,0 +1,193 @@
+; Hearthpuzzle's words, in English: the source of Data\Interface\Translations\Hearthpuzzle_ENGLISH.txt (tools/make_lang.py)
+; and of the English built into the DLL. One "$Key<Tab>Text" a line. {0}, {1} ... are filled in; \n is a new line.
+; Lines starting ; are notes (they're not copied into the game's file). The frame names are added from Frames.h.
+
+; ---- settings for the language itself
+$HP_AllCaps	1
+; 1: titles and buttons in capitals; 0: as written (for scripts without capitals: Chinese, Japanese, Korean ...)
+$HP_FontText	
+$HP_FontKeys	
+$HP_FontTitle	
+; a font file in Data\SKSE\Plugins\Hearthpuzzle\Fonts to use in place of the mod's own (empty: its own). Text: the
+; buttons, hints and messages; Keys: the key caps; Title: the big titles. Characters a font lacks come from Windows'
+; own fonts (Segoe UI, and Microsoft YaHei, Yu Gothic or Malgun Gothic for Chinese, Japanese, Korean).
+
+; ---- sizes, cloths
+$HP_Small	Small
+$HP_Medium	Medium
+$HP_Large	Large
+$HP_ExtraLarge	Extra Large
+$HP_Cloth0	Linen
+$HP_Cloth1	Parchment
+$HP_Cloth2	Stone
+$HP_Cloth3	Slate
+$HP_Cloth4	Green baize
+$HP_Cloth5	Charcoal
+
+; ---- the items (their names in the inventory; {0} the picture's title, {1} how many pieces)
+$HP_ItemBlank	Jigsaw Puzzle
+$HP_ItemName	Puzzle: {0} ({1} pieces)
+$HP_ItemFramed	Framed Puzzle: {0}
+$HP_Untitled	Untitled
+
+; ---- messages (top left)
+$HP_SetDown	"{0}" set down - open the box to play
+$HP_Hung	"{0}" hung
+$HP_PackedAway	"{0}" packed away
+$HP_Finished	"{0}" finished! It's being framed...
+$HP_Framed	"{0}" is framed - use it from your inventory to hang it
+$HP_BoxEmpty	This box is empty
+$HP_TheBoxIsEmpty	The box is empty
+$HP_FrameEmpty	There's nothing in the frame
+$HP_PuzzleEmpty	This puzzle is empty
+$HP_ItsEmpty	It's empty
+$HP_CantChangeFrame	The frame couldn't be changed here
+$HP_ScreenshotKept	Screenshot of {0} kept for puzzles
+$HP_ShotNotTaken	Hearthpuzzle: the screenshot couldn't be taken (see Hearthpuzzle.log)
+$HP_ShotNotSaved	Hearthpuzzle: the screenshot couldn't be saved (see Hearthpuzzle.log)
+$HP_RecordMissing	Hearthpuzzle: a record is missing - is Hearthpuzzle.esp enabled?
+$HP_CouldntPut	Hearthpuzzle: it couldn't be put here
+$HP_AimNearer	Aim at a table or the floor nearer you
+$HP_AimWall	Nothing in reach - aim at a wall nearer you
+$HP_NotOnSomeone	Not on someone
+$HP_NotLevel	That's not level - aim at a table or the floor
+$HP_NotWall	That's not a wall - aim at something upright
+$HP_LeftArea	Setting it down cancelled - you left the area
+$HP_CantGoHere	It can't go here
+$HP_Cancelled	Cancelled
+
+; ---- the table
+$HP_Tipping	Tipping the pieces out of the box
+$HP_CantReadTitle	The picture couldn't be read
+$HP_CantRead	The picture for this puzzle couldn't be read:\n{0}\n({1})
+$HP_NoTexture	The picture couldn't be shown (no texture)
+$HP_PuzzleComplete	Puzzle complete
+$HP_TheLid	The lid
+$HP_FrameItNow	Frame it now
+$HP_ShowPicture	Show picture
+$HP_HidePicture	Hide picture
+$HP_GatherEdges	Gather edges
+$HP_ResetView	Reset view
+$HP_PackUp	Pack up
+$HP_StopForNow	Stop for now
+$HP_Close	Close
+$HP_AllInPlace	All {0} pieces in place
+$HP_Joined	{0} of {1} pieces joined
+$HP_FramingIn	Framing it in {0}: it'll be in your pack, ready to hang
+$HP_HintDrag	Drag pieces together
+$HP_HintTurn	Turn the table
+$HP_HintShiftSlide	Shift: slide it
+$HP_HintZoom	Zoom
+$HP_HintTopDown	T: look straight down
+$HP_HintMoveTable	Move the table
+$HP_PadDrag	A: drag pieces together
+$HP_PadTurn	Right stick: turn the table
+$HP_PadMove	Right stick: move the table
+$HP_PadSlide	LT + right stick: slide it
+$HP_PadZoom	LB / RB: zoom
+$HP_PadTopDown	D-pad down: look straight down
+
+; ---- difficulty ({0} the size, {1} how many pieces)
+$HP_Difficulty	Difficulty
+$HP_StartsOver	Changing it starts this puzzle over
+$HP_SizeChoice	{0} - {1} pieces
+$HP_SizeChoiceNow	{0} - {1} pieces (now)
+$HP_PadSizes	D-pad up / down, then Start
+$HP_KeepIt	Keep it as it is
+
+; ---- hanging, the frame menu
+$HP_HangTitle	Hang on the wall
+$HP_NoFrame	No frame
+$HP_HangIt	Hang it
+$HP_Cancel	Cancel
+$HP_ChooseFrame	Choose a frame
+$HP_ScrollFrames	Scroll the frames
+$HP_ChooseFrameWall	Choose a frame: it changes on the wall
+$HP_PadFrame	D-pad left / right: the frame
+$HP_PadChoose	A: choose the one pointed at
+$HP_PadScroll	LB / RB: scroll
+$HP_PadFrameWall	D-pad left / right: the frame (it changes on the wall)
+$HP_PadFrameSize	D-pad up / down: its size
+$HP_FrameStatus	{0} frame   ·   size {1}%
+$HP_NoFrameStatus	No frame   ·   size {0}%
+$HP_Smaller	Smaller
+$HP_Larger	Larger
+$HP_Closer	Closer
+$HP_Further	Further
+$HP_Unframe	Unframe
+$HP_DefaultFrame	Default frame
+$HP_Move	Move
+$HP_TakeDown	Take down
+
+; ---- setting a box down, hanging ({0} frame, {1}/{2} its number of how many, {3} size %, {4} off the wall)
+$HP_SettingDown	Setting down
+$HP_Hanging	Hanging
+$HP_PlaceStatus	{0}   ·   {1} / {2}   ·   size {3}%   ·   off the wall {4}
+$HP_PutHere	Put it here
+$HP_TurnIt	Turn
+$HP_Size	Size
+$HP_Frame	Frame
+$HP_OffWall	Off the wall
+
+; ---- key caps (the keys' names on screen)
+$HP_KeyENTER	ENTER
+$HP_KeyESC	ESC
+$HP_KeySPACE	SPACE
+$HP_KeySHIFT	SHIFT
+$HP_KeyLEFT	LEFT
+$HP_KeyRIGHT	RIGHT
+$HP_KeyUP	UP
+$HP_KeyDOWN	DOWN
+$HP_KeySTART	START
+$HP_KeyBACK	BACK
+
+; ---- the settings page in SKSE Menu Framework ({0} in a slider is where its value goes)
+$HP_MenuDifficulty	Difficulty
+$HP_MenuShopsLoot	Shops and loot
+$HP_MenuTable	Table
+$HP_MenuHotkeys	Hotkeys
+$HP_MenuSave	Save to Hearthpuzzle.ini
+$HP_MenuUndo	Undo changes
+$HP_MenuNotSaved	(not saved yet: changes last until you quit)
+$HP_MenuHowOften	How often each size comes out
+$HP_MenuHowOftenHint	For the puzzles shops and loot make from now on (ones already made keep their size).\nSet one to 100% for only that size: the others go to 0. Moving one shares what's left among the rest.
+$HP_MenuSizeChance	{0} ({1} pieces)
+$HP_MenuPresetSmall	Small only
+$HP_MenuPresetEasy	Easy
+$HP_MenuPresetMixed	Mixed (default)
+$HP_MenuPresetHard	Hard
+$HP_MenuPresetXL	Extra large only
+$HP_MenuPieces	Pieces in each size
+$HP_MenuPiecesHint	About how many: the grid fits the picture, so 500 may come out as 494. For puzzles not started yet.
+$HP_MenuNPieces	{0} pieces
+$HP_MenuShops	Shops
+$HP_MenuScreenshotsFirst	Screenshots first
+$HP_MenuScreenshotsFirstHint	New puzzles use your screenshots first, the newest one that isn't a puzzle yet; then your other pictures.
+$HP_MenuMerchants	General goods merchants sell puzzles
+$HP_MenuAtMost	At most, each
+$HP_MenuAtATime	{0} at a time
+$HP_MenuNewLot	New lot every
+$HP_MenuDays	{0} days
+$HP_MenuLastLonger	Each picture becomes a puzzle only once: fewer, less often, makes your pictures last longer.
+$HP_MenuLoot	Loot
+$HP_MenuKilled	Someone killed carries one
+$HP_MenuScreenshot	Screenshot
+$HP_MenuScreenshotKey	Screenshot key
+$HP_MenuNoKey	None (no screenshots)
+$HP_MenuKeyCode	Key 0x{0}
+$HP_MenuScreenshotHint	Takes a screenshot without the HUD for your puzzles (Images\Screenshots). Works at once.\nPick a key nothing else uses: other mods' keys aren't checked, and a key the game uses still does its own thing too.
+$HP_MenuTheTable	The puzzle table
+$HP_MenuSound	Sound volume
+$HP_MenuSoundHint	Pieces joining, the lid, finishing (0 for none).
+$HP_MenuBackground	Background
+$HP_MenuBackgroundHint	What the pieces lie on, inside the frame (B at the table).
+$HP_MenuTilt	Table tilt
+$HP_MenuDegrees	{0} degrees
+$HP_MenuTiltHint	How far the table tips toward you: 89 looks straight down (T at the table).
+$HP_MenuQuiet	Quiet the world while puzzling
+$HP_MenuQuietHint	Fires, wind and voices hush at the table and come back when you close it. Your audio settings aren't changed.
+$HP_MenuMusic	Music volume
+$HP_MenuMusicHint	The tavern music while you puzzle (0 for none). Changes at once; tracks are the .ogg files in Hearthpuzzle\Music.
+$HP_MenuMouse	Mouse speed
+$HP_MenuUiSize	Interface size
+$HP_MenuUiSizeHint	The table's buttons and text: from the next time the game starts.

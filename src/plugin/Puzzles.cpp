@@ -7,6 +7,7 @@
 #include "Dds.h"
 #include "EspIds.h"
 #include "Frames.h"
+#include "Lang.h"
 #include "Pictures.h"
 #include "Place.h"
 #include "Table.h"
@@ -18,6 +19,9 @@ namespace Puzzles
 {
 	namespace
 	{
+		// a title as shown: "Untitled" (Pictures' mark for a picture with no name worth showing) in the language in use
+		std::string Shown(const std::string& a_title) { return a_title == "Untitled" ? Lang::T("$HP_Untitled") : a_title; }
+
 		constexpr std::uint32_t kRecordSlots = 'SLOT';
 		constexpr std::uint32_t kRecordPlaced = 'PLAC';
 		constexpr std::uint32_t kRecordStock = 'STOK';
@@ -179,7 +183,7 @@ namespace Puzzles
 			if (!book) {
 				return;
 			}
-			std::string name = "Jigsaw Puzzle";
+			std::string name = Lang::T("$HP_ItemBlank");
 			std::uint32_t value = 60;
 			bool          finished = false;
 			{
@@ -189,7 +193,7 @@ namespace Puzzles
 					finished = s.finished;
 					static constexpr std::uint32_t kValue[4] = { 30, 60, 120, 220 };
 					value = kValue[std::clamp(s.size, 0, 3)] * (finished ? 2 : 1);
-					name = finished ? fmt::format("Framed Puzzle: {}", s.title) : fmt::format("Puzzle: {} ({} pieces)", s.title, PiecesOf(s));
+					name = finished ? Lang::F("$HP_ItemFramed", { Shown(s.title) }) : Lang::F("$HP_ItemName", { Shown(s.title), std::to_string(PiecesOf(s)) });
 				}
 			}
 			book->fullName = name.c_str();
@@ -716,7 +720,7 @@ namespace Puzzles
 				}
 				View v;
 				if (!Get(a_slot, v)) {
-					Art::Notify("This box is empty");
+					Art::Notify(Lang::T("$HP_BoxEmpty"));
 					return;
 				}
 				if (v.finished) {
@@ -841,7 +845,7 @@ namespace Puzzles
 					}
 				}
 				if (slot < 0) {
-					Art::Notify(base == g_box ? "The box is empty" : "There's nothing in the frame");
+					Art::Notify(Lang::T(base == g_box ? "$HP_TheBoxIsEmpty" : "$HP_FrameEmpty"));
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				const auto handle = target->GetHandle();
@@ -1134,7 +1138,7 @@ namespace Puzzles
 		a_out.slot = a_slot;
 		a_out.id = s.id;
 		a_out.picture = s.picture;
-		a_out.title = s.title;
+		a_out.title = Shown(s.title);
 		a_out.size = s.size;
 		a_out.cols = s.cols;
 		a_out.rows = s.rows;
@@ -1211,7 +1215,7 @@ namespace Puzzles
 		Take(RE::PlayerCharacter::GetSingleton(), g_books[a_slot]);
 		View v;
 		if (Get(a_slot, v)) {
-			Art::Notify(fmt::format("\"{}\" set down - open the box to play", v.title));
+			Art::Notify(Lang::F("$HP_SetDown", { v.title }));
 		}
 	}
 
@@ -1242,7 +1246,7 @@ namespace Puzzles
 		View v;
 		if (Get(a_slot, v)) {
 			Art::Show(a_ref->GetFormID(), v.frameDds, Art::kPictureShape);
-			Art::Notify(fmt::format("\"{}\" hung", v.title));
+			Art::Notify(Lang::F("$HP_Hung", { v.title }));
 		}
 	}
 
@@ -1271,7 +1275,7 @@ namespace Puzzles
 				old->GetWorldspace(), nullptr, nullptr, RE::ObjectRefHandle(), true, true);
 			auto ref = handle.get();
 			if (!ref) {
-				Art::Notify("The frame couldn't be changed here");
+				Art::Notify(Lang::T("$HP_CantChangeFrame"));
 				return;
 			}
 			const auto scale = old->GetReferenceRuntimeData().refScale;
@@ -1386,7 +1390,7 @@ namespace Puzzles
 			Give(g_books[a_slot]);
 			View v;
 			if (Get(a_slot, v)) {
-				Art::Notify(fmt::format("\"{}\" packed away", v.title));
+				Art::Notify(Lang::F("$HP_PackedAway", { v.title }));
 			}
 		});
 	}
@@ -1402,7 +1406,7 @@ namespace Puzzles
 		if (!s.used) {
 			return;
 		}
-		Art::Notify(fmt::format("\"{}\" finished! It's being framed...", s.title));
+		Art::Notify(Lang::F("$HP_Finished", { Shown(s.title) }));
 		g_jobs.Run([a_slot, a_box, s] {
 			std::string err;
 			const bool  ok = MakeFrame(s, err);
@@ -1433,7 +1437,7 @@ namespace Puzzles
 				Give(g_books[a_slot]);
 				Art::Refresh(FrameDds(id));
 				DeleteLidLater(id);
-				Art::Notify(fmt::format("\"{}\" is framed - use it from your inventory to hang it", title));
+				Art::Notify(Lang::F("$HP_Framed", { Shown(title) }));
 			});
 		});
 	}

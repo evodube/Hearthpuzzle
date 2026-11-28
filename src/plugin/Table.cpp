@@ -7,6 +7,7 @@
 #include "Config.h"
 #include "Dds.h"
 #include "Frames.h"
+#include "Lang.h"
 #include "Overlay.h"
 #include "Music.h"
 #include "Pictures.h"
@@ -401,7 +402,7 @@ namespace Table
 				}
 				g_previews = std::move(previews);
 				if (!ok) {
-					g_error = fmt::format("The picture for this puzzle couldn't be read:\n{}\n({})", v.picture, err);
+					g_error = F("$HP_CantRead", { v.picture, err });
 					spdlog::error("Table: {} {}", v.picture, err);
 					return;
 				}
@@ -434,7 +435,7 @@ namespace Table
 			}
 			Puzzles::View v;
 			if (!Puzzles::Get(a_slot, v)) {
-				Art::Notify("It's empty");
+				Art::Notify(T("$HP_ItsEmpty"));
 				return false;
 			}
 			std::uint32_t token = 0;
@@ -444,6 +445,7 @@ namespace Table
 				g_slot = a_slot;
 				g_ref = a_ref;
 				g_title = v.title;
+				NeedGlyphs(v.title);  // (its letters in the fonts, if they aren't yet)
 				g_error.clear();
 				g_ready = false;
 				g_complete = false;
@@ -503,13 +505,9 @@ namespace Table
 			const int a = static_cast<int>(((a_col >> IM_COL32_A_SHIFT) & 0xFF) * std::clamp(a_a, 0.0f, 1.0f));
 			return (a_col & ~IM_COL32_A_MASK) | (static_cast<ImU32>(a) << IM_COL32_A_SHIFT);
 		}
-		std::string Upper(std::string a_s)
-		{
-			for (auto& c : a_s) {
-				c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-			}
-			return a_s;
-		}
+		std::string Upper(const std::string& a_s) { return Lang::Upper(a_s); }  // (any script; as written if the language has no capitals)
+		using Lang::F;
+		using Lang::T;
 
 		// text with letter-spacing (tracking, in em), drawn a character at a time
 		float Measure(ImFont* a_f, const std::string& a_s, float a_track)
@@ -642,12 +640,15 @@ namespace Table
 			const std::string_view k(a_k);
 			return k == "LEFT" ? 0 : k == "RIGHT" ? 1 : k == "UP" ? 2 : k == "DOWN" ? 3 : -1;
 		}
+		// a key's name on its cap: ENTER, ESC, SPACE ... in the language ($HP_Key<name>); letters and pad buttons as they are
+		std::string KeyName(const char* a_k) { return Lang::TOr(std::string("$HP_Key") + a_k, a_k); }
+
 		float KeyCapW(const char* a_k)
 		{
 			if (!a_k) {
 				return 0.0f;
 			}
-			return Arrow(a_k) >= 0 ? S(22) : (std::max)(S(22), MeasureC(F.key, a_k, 0.06f) + S(12));
+			return Arrow(a_k) >= 0 ? S(22) : (std::max)(S(22), MeasureC(F.key, KeyName(a_k), 0.06f) + S(12));
 		}
 		void KeyCap(ImDrawList* a_dl, ImVec2 a_leftMid, const char* a_k, ImU32 a_col)
 		{
@@ -662,7 +663,7 @@ namespace Table
 			case 1: a_dl->AddTriangleFilled(ImVec2(c.x + r, c.y), ImVec2(c.x - r * 0.7f, c.y + r), ImVec2(c.x - r * 0.7f, c.y - r), a_col); break;
 			case 2: a_dl->AddTriangleFilled(ImVec2(c.x, c.y - r), ImVec2(c.x + r, c.y + r * 0.7f), ImVec2(c.x - r, c.y + r * 0.7f), a_col); break;
 			case 3: a_dl->AddTriangleFilled(ImVec2(c.x, c.y + r), ImVec2(c.x - r, c.y - r * 0.7f), ImVec2(c.x + r, c.y - r * 0.7f), a_col); break;
-			default: TextC(a_dl, F.key, c.x, a_leftMid.y - F.key->FontSize * 0.5f - S(0.5f), a_col, a_k, 0.06f); break;
+			default: TextC(a_dl, F.key, c.x, a_leftMid.y - F.key->FontSize * 0.5f - S(0.5f), a_col, KeyName(a_k), 0.06f); break;
 			}
 		}
 		// the mouse: 0 the left button lit, 1 the right, 2 the wheel
@@ -1050,7 +1051,7 @@ namespace Table
 				return;
 			}
 			const float       a = t < 0.35f ? t / 0.35f : t > 2.5f ? (3.0f - t) / 0.5f : 1.0f;
-			const std::string text = "PUZZLE COMPLETE";
+			const std::string text = Upper(T("$HP_PuzzleComplete"));
 			const float       w = MeasureC(F.toast, text, 0.3f) + S(140);
 			const float       rise = (std::min)(t / 0.8f, 1.0f) * S(6);
 			const float       y = H * 0.30f - F.toast->FontSize * 0.5f - rise;
@@ -1081,7 +1082,7 @@ namespace Table
 			Shadow(a_dl, a, b, S(16), 0.85f);
 			a_dl->AddImage(TexId(g_tex), a, b);
 			a_dl->AddRect(a - ImVec2(1, 1), b + ImVec2(1, 1), Alpha(kWhite, 0.5f), 0.0f, 0, 1.0f);
-			TextC(a_dl, F.tiny, (a.x + b.x) * 0.5f, a.y - S(22), kGrey, "THE LID", 0.32f, 0.8f);
+			TextC(a_dl, F.tiny, (a.x + b.x) * 0.5f, a.y - S(22), kGrey, Upper(T("$HP_TheLid")), 0.32f, 0.8f);
 		}
 
 		void NextBackground()
@@ -1096,20 +1097,22 @@ namespace Table
 			g_camGoal.pitch = g_camGoal.pitch < 1.45f ? 1.55f : (std::min)(TiltRad() < 1.45f ? TiltRad() : 0.94f, 1.55f);
 		}
 
-		const char* TableFrameName()
+		std::string ClothName(int a_i) { return T("$HP_Cloth" + std::to_string(std::clamp(a_i, 0, Table3D::kSurfaceCount - 1))); }
+
+		std::string TableFrameName()
 		{
 			const auto& sh = Frames::kShapes[Frames::ClampShape(g_shape)];
-			return Frames::kStyleNames[sh.first + std::clamp(g_pick, 0, sh.count - 1)];
+			return Lang::FrameName(sh.first + std::clamp(g_pick, 0, sh.count - 1));
 		}
 
 		std::vector<Btn> PlayButtons()
 		{
 			if (g_complete) {
-				return { { "Frame it now", "ENTER" } };
+				return { { T("$HP_FrameItNow"), "ENTER" } };
 			}
-			return { { g_ghost ? "Hide picture" : "Show picture", "SPACE" }, { "Gather edges", "E" }, { "Reset view", "F" },
-				{ TableFrameName(), "R" }, { Table3D::kSurfaceNames[std::clamp(Config::Get().background, 0, Table3D::kSurfaceCount - 1)], "B" },
-				{ Config::SizeName(g_size), "D" }, { "Pack up" }, { "Stop for now", "ESC" } };
+			return { { T(g_ghost ? "$HP_HidePicture" : "$HP_ShowPicture"), "SPACE" }, { T("$HP_GatherEdges"), "E" }, { T("$HP_ResetView"), "F" },
+				{ TableFrameName(), "R" }, { ClothName(Config::Get().background), "B" }, { Config::SizeName(g_size), "D" }, { T("$HP_PackUp") },
+				{ T("$HP_StopForNow"), "ESC" } };
 		}
 
 		// done: framed in the frame round the table (it's that puzzle's frame from then on: "Default frame" on the wall)
@@ -1158,18 +1161,18 @@ namespace Table
 			TextC(a_dl, F.title, cx, top + S(12), kWhite, g_title, 0.01f, 0.9f);
 			DiamondRule(a_dl, cx, top + S(54), S(480));
 			const int total = static_cast<int>(g_puzzle.Pieces().size());
-			const auto line = g_complete ? fmt::format("All {} pieces in place", total) : fmt::format("{} of {} pieces joined", g_puzzle.Placed(), total);
+			const auto line = g_complete ? F("$HP_AllInPlace", { std::to_string(total) }) : F("$HP_Joined", { std::to_string(g_puzzle.Placed()), std::to_string(total) });
 			TextC(a_dl, F.tiny, cx, top + S(66), g_complete ? kWhite : kGrey, Upper(line), 0.3f, 0.8f);
 			if (g_complete) {
-				HintLine(a_dl, W, H - S(42), { { -1, fmt::format("Framing it in {}: it'll be in your pack, ready to hang", TableFrameName()) } });
+				HintLine(a_dl, W, H - S(42), { { -1, F("$HP_FramingIn", { TableFrameName() }) } });
 			} else {
 				if (Overlay::UsingPad()) {
-					HintLine(a_dl, W, H - S(42), { { -1, "A: drag pieces together" }, { -1, g_3d ? "Right stick: turn the table" : "Right stick: move the table" },
-						{ -1, g_3d ? "LT + right stick: slide it" : "" }, { -1, "LB / RB: zoom" }, { -1, g_3d ? "D-pad down: look straight down" : "" } });
+					HintLine(a_dl, W, H - S(42), { { -1, T("$HP_PadDrag") }, { -1, T(g_3d ? "$HP_PadTurn" : "$HP_PadMove") },
+						{ -1, g_3d ? T("$HP_PadSlide") : std::string{} }, { -1, T("$HP_PadZoom") }, { -1, g_3d ? T("$HP_PadTopDown") : std::string{} } });
 				} else if (g_3d) {
-					HintLine(a_dl, W, H - S(42), { { 0, "Drag pieces together" }, { 1, "Turn the table" }, { 1, "Shift: slide it" }, { 2, "Zoom" }, { -1, "T: look straight down" } });
+					HintLine(a_dl, W, H - S(42), { { 0, T("$HP_HintDrag") }, { 1, T("$HP_HintTurn") }, { 1, T("$HP_HintShiftSlide") }, { 2, T("$HP_HintZoom") }, { -1, T("$HP_HintTopDown") } });
 				} else {
-					HintLine(a_dl, W, H - S(42), { { 0, "Drag pieces together" }, { 1, "Move the table" }, { 2, "Zoom" } });
+					HintLine(a_dl, W, H - S(42), { { 0, T("$HP_HintDrag") }, { 1, T("$HP_HintMoveTable") }, { 2, T("$HP_HintZoom") } });
 				}
 			}
 		}
@@ -1239,17 +1242,17 @@ namespace Table
 			auto* dl = ImGui::GetWindowDrawList();
 			dl->PushClipRectFullScreen();
 			MsgBox(dl, a, b);
-			TextC(dl, F.menu, W * 0.5f, a.y + S(24), kWhite, "DIFFICULTY", 0.2f, 0.7f);
+			TextC(dl, F.menu, W * 0.5f, a.y + S(24), kWhite, Upper(T("$HP_Difficulty")), 0.2f, 0.7f);
 			float y = a.y + S(64);
 			if (joined) {
-				TextC(dl, F.tiny, W * 0.5f, y, kGrey, Upper("Changing it starts this puzzle over"), 0.3f, 0.8f);
+				TextC(dl, F.tiny, W * 0.5f, y, kGrey, Upper(T("$HP_StartsOver")), 0.3f, 0.8f);
 				y += S(40);
 			}
 			static constexpr const char* kKeys[4] = { "1", "2", "3", "4" };
 			for (int k = 0; k < 4; ++k) {
 				ImGui::PushID(k);
 				const bool now = k == g_size;
-				Btn        btn{ fmt::format("{} - {} pieces{}", Config::SizeName(k), Config::Get().pieces[k], now ? " (now)" : ""), kKeys[k] };
+				Btn        btn{ F(now ? "$HP_SizeChoiceNow" : "$HP_SizeChoice", { Config::SizeName(k), std::to_string(Config::Get().pieces[k]) }), kKeys[k] };
 				btn.enabled = !now;
 				btn.focus = Overlay::UsingPad() && k == g_sizeFocus;
 				if (MenuButton("##sz", btn, W * 0.5f, y)) {
@@ -1259,9 +1262,9 @@ namespace Table
 				y += BtnH() + S(8);
 			}
 			if (Overlay::UsingPad()) {
-				TextC(dl, F.tiny, W * 0.5f, b.y - S(84), kGrey, Upper("D-pad up / down, then Start"), 0.3f, 0.8f);
+				TextC(dl, F.tiny, W * 0.5f, b.y - S(84), kGrey, Upper(T("$HP_PadSizes")), 0.3f, 0.8f);
 			}
-			if (MenuButton("##keep", { "Keep it as it is", "ESC" }, W * 0.5f, b.y - S(56))) {
+			if (MenuButton("##keep", { T("$HP_KeepIt"), "ESC" }, W * 0.5f, b.y - S(56))) {
 				g_sizeOpen = false;
 			}
 			dl->PopClipRect();
@@ -1279,13 +1282,13 @@ namespace Table
 			dl->PushClipRectFullScreen();
 			MsgBox(dl, a, b);
 			if (err) {
-				TextC(dl, F.menu, W * 0.5f, a.y + S(24), kWhite, "THE PICTURE COULDN'T BE READ", 0.2f, 0.7f);
+				TextC(dl, F.menu, W * 0.5f, a.y + S(24), kWhite, Upper(T("$HP_CantReadTitle")), 0.2f, 0.7f);
 				dl->AddText(F.sans, F.sans->FontSize, ImVec2(a.x + S(34), a.y + S(68)), kGrey, g_error.c_str(), nullptr, w - S(68));
-				if (MenuButton("##close", { "Close", "ESC" }, W * 0.5f, b.y - S(56))) {
+				if (MenuButton("##close", { T("$HP_Close"), "ESC" }, W * 0.5f, b.y - S(56))) {
 					RequestClose();
 				}
 			} else {
-				const std::string s = "TIPPING THE PIECES OUT OF THE BOX";
+				const std::string s = Upper(T("$HP_Tipping"));
 				const float       tw = MeasureC(F.sans, s, 0.14f), total = tw + S(30);
 				Spinner(dl, ImVec2(W * 0.5f - total * 0.5f + S(8), a.y + h * 0.5f), S(7));
 				Text(dl, F.sans, ImVec2(W * 0.5f - total * 0.5f + S(30), a.y + (h - F.sans->FontSize) * 0.5f), kWhite, s, 0.14f, 0.8f);
@@ -1589,7 +1592,11 @@ namespace Table
 				return a_s;
 			}
 			while (a_s.size() > 1 && MeasureC(a_f, a_s + "...", a_track) > a_w) {
-				a_s.pop_back();
+				unsigned char c = 0;
+				do {  // (one whole letter: never half of a multi-byte one)
+					c = static_cast<unsigned char>(a_s.back());
+					a_s.pop_back();
+				} while (!a_s.empty() && (c & 0xC0) == 0x80);
 			}
 			return a_s + "...";
 		}
@@ -1615,7 +1622,7 @@ namespace Table
 			if (a_sel) {
 				Diamond(a_dl, ImVec2((a.x + b.x) * 0.5f, a.y), S(5), kBlack, kWhite);
 			}
-			const auto name = FitText(F.tiny, Upper(Frames::kStyleNames[a_index]), 0.12f, a_tw - S(4));
+			const auto name = FitText(F.tiny, Upper(Lang::FrameName(a_index)), 0.12f, a_tw - S(4));
 			TextC(a_dl, F.tiny, (a.x + b.x) * 0.5f, b.y + S(7), a_sel || hov ? kWhite : kGrey, name, 0.12f, 0.8f);
 			return clicked;
 		}
@@ -1666,7 +1673,7 @@ namespace Table
 			if (a_sel) {
 				Diamond(a_dl, ImVec2((a.x + b.x) * 0.5f, a.y), S(5), kBlack, kWhite);
 			}
-			TextC(a_dl, F.tiny, (a.x + b.x) * 0.5f, b.y + S(7), a_sel || hov ? kWhite : kGrey, "NO FRAME", 0.12f, 0.8f);
+			TextC(a_dl, F.tiny, (a.x + b.x) * 0.5f, b.y + S(7), a_sel || hov ? kWhite : kGrey, Upper(T("$HP_NoFrame")), 0.12f, 0.8f);
 			return clicked;
 		}
 
@@ -1712,7 +1719,7 @@ namespace Table
 				auto* dl = ImGui::GetWindowDrawList();
 				dl->PushClipRectFullScreen();
 				MsgBox(dl, a, b);
-				TextC(dl, F.tiny, cx, a.y + S(26), kGrey, "HANG ON THE WALL", 0.32f, 0.8f);
+				TextC(dl, F.tiny, cx, a.y + S(26), kGrey, Upper(T("$HP_HangTitle")), 0.32f, 0.8f);
 				TextC(dl, F.title, cx, a.y + S(46), kWhite, g_title, 0.01f, 0.9f);
 				DiamondRule(dl, cx, a.y + S(90), S(540));
 				// the big preview
@@ -1728,7 +1735,7 @@ namespace Table
 				} else if (const auto it = g_previews.find(index); it != g_previews.end()) {
 					FramedPicture(dl, it->second, p0 + ImVec2(S(26), S(26)), p1 - ImVec2(S(26), S(26)), true);
 				}
-				TextC(dl, F.sans, p0.x + pw * 0.5f, p1.y + S(14), kWhite, bare ? "NO FRAME" : FitText(F.sans, Upper(Frames::kStyleNames[index]), 0.12f, pw), 0.12f, 0.8f);
+				TextC(dl, F.sans, p0.x + pw * 0.5f, p1.y + S(14), kWhite, bare ? Upper(T("$HP_NoFrame")) : FitText(F.sans, Upper(Lang::FrameName(index)), 0.12f, pw), 0.12f, 0.8f);
 				TextC(dl, F.tiny, p0.x + pw * 0.5f, p1.y + S(42), kGrey, fmt::format("{} / {}", g_pick + 1, sh.count + 1), 0.2f, 0.8f);
 				// the tiles
 				const float gx = p1.x + S(30), gw = b.x - S(40) - gx, gh = ph + S(64);
@@ -1758,15 +1765,15 @@ namespace Table
 					}
 				}
 				ImGui::EndChild();
-				hit = MenuButtons("##hb", { { "Hang it", "ENTER" }, { "Cancel", "ESC" } }, cx, b.y - S(68), S(50));
+				hit = MenuButtons("##hb", { { T("$HP_HangIt"), "ENTER" }, { T("$HP_Cancel"), "ESC" } }, cx, b.y - S(68), S(50));
 				dl->PopClipRect();
 			}
 			ImGui::End();
 			if (b.y + S(60) < H) {
 				if (Overlay::UsingPad()) {
-					HintLine(bg, W, b.y + S(22), { { -1, "D-pad left / right: the frame" }, { -1, "A: choose the one pointed at" }, { -1, "LB / RB: scroll" } });
+					HintLine(bg, W, b.y + S(22), { { -1, T("$HP_PadFrame") }, { -1, T("$HP_PadChoose") }, { -1, T("$HP_PadScroll") } });
 				} else {
-					HintLine(bg, W, b.y + S(22), { { 0, "Choose a frame" }, { 2, "Scroll the frames" } });
+					HintLine(bg, W, b.y + S(22), { { 0, T("$HP_ChooseFrame") }, { 2, T("$HP_ScrollFrames") } });
 				}
 			}
 			if (hit == 0) {
@@ -1835,7 +1842,8 @@ namespace Table
 			const float top = H - S(352);
 			TextC(bg, F.title, cx, top, kWhite, g_title, 0.01f, 0.9f);
 			const std::string sub =
-				g_frameIndex >= 0 ? fmt::format("{} frame   \xC2\xB7   size {:.0f}%", Frames::kStyleNames[g_frameIndex], g_frameScale * 100.0f) : fmt::format("no frame   \xC2\xB7   size {:.0f}%", g_frameScale * 100.0f);
+				g_frameIndex >= 0 ? F("$HP_FrameStatus", { Lang::FrameName(g_frameIndex), fmt::format("{:.0f}", g_frameScale * 100.0f) }) :
+									F("$HP_NoFrameStatus", { fmt::format("{:.0f}", g_frameScale * 100.0f) });
 			TextC(bg, F.tiny, cx, top + S(40), kGrey, Upper(sub), 0.3f, 0.8f);
 			DiamondRule(bg, cx, top + S(64), S(540));
 			// the strip of frames, each with this puzzle in it; the wheel scrolls it
@@ -1879,21 +1887,21 @@ namespace Table
 			const auto&      shp = Frames::kShapes[WallShape()];
 			const int        defStyle = g_defaultStyle >= 0 ? std::clamp(g_defaultStyle, 0, shp.count - 1) : -1;
 			const int        cur = g_frameIndex >= 0 ? Frames::StyleOf(g_frameIndex) : -1;
-			std::vector<Btn> items{ { "Smaller", "-" }, { "Larger", "+" }, { "Closer" }, { "Further" } };
+			std::vector<Btn> items{ { T("$HP_Smaller"), "-" }, { T("$HP_Larger"), "+" }, { T("$HP_Closer") }, { T("$HP_Further") } };
 			std::vector<Act> acts{ kSmaller, kLarger, kCloser, kFurther };
 			if (cur >= 0) {
-				items.push_back({ "Unframe", nullptr, false, !g_changing });
+				items.push_back({ T("$HP_Unframe"), nullptr, false, !g_changing });
 				acts.push_back(kUnframe);
 			}
 			if (defStyle >= 0 && cur != defStyle) {
-				items.push_back({ "Default frame", nullptr, false, !g_changing });
+				items.push_back({ T("$HP_DefaultFrame"), nullptr, false, !g_changing });
 				acts.push_back(kDefaultFrame);
 			}
-			items.push_back({ "Move" });
+			items.push_back({ T("$HP_Move") });
 			acts.push_back(kMove);
-			items.push_back({ "Take down", nullptr, true });
+			items.push_back({ T("$HP_TakeDown"), nullptr, true });
 			acts.push_back(kTakeDown);
-			items.push_back({ "Close", "ESC" });
+			items.push_back({ T("$HP_Close"), "ESC" });
 			acts.push_back(kCloseMenu);
 			const int pressed = ButtonRow("##fb", items, cx, sp.y + stripH + S(10), S(24));
 			const int hit = pressed < 0 ? -1 : static_cast<int>(acts[pressed]);
@@ -1915,9 +1923,9 @@ namespace Table
 			default: break;
 			}
 			if (Overlay::UsingPad()) {
-				HintLine(bg, W, H - S(42), { { -1, "D-pad left / right: the frame (it changes on the wall)" }, { -1, "D-pad up / down: its size" }, { -1, "LB / RB: scroll" } });
+				HintLine(bg, W, H - S(42), { { -1, T("$HP_PadFrameWall") }, { -1, T("$HP_PadFrameSize") }, { -1, T("$HP_PadScroll") } });
 			} else {
-				HintLine(bg, W, H - S(42), { { 0, "Choose a frame: it changes on the wall" }, { 2, "Scroll the frames" } });
+				HintLine(bg, W, H - S(42), { { 0, T("$HP_ChooseFrameWall") }, { 2, T("$HP_ScrollFrames") } });
 			}
 		}
 	}
@@ -1944,33 +1952,147 @@ namespace Table
 
 	bool IsOpen() { return g_open; }
 
+	// Letters for every language: the mod's fonts (or ones a translation names) hold what they have, and what they
+	// lack - Cyrillic, Greek, Chinese, Japanese, Korean ... - comes from Windows' own fonts, merged in. Only the
+	// characters needed go into the atlas: the translation's, and the titles of the puzzles shown (a new one with
+	// letters not there yet has the fonts built again before the next frame).
+	namespace
+	{
+		std::set<char32_t> g_extraChars;    // beyond the ranges every build has (titles' CJK and the like)
+		std::atomic<bool>  g_fontsDirty{ false };
+		ImVector<ImWchar>  g_mainRanges, g_westRanges, g_hanRanges, g_kanaRanges, g_hangulRanges;
+
+		bool AlwaysThere(char32_t a_c)
+		{
+			return a_c < 0x250 || (a_c >= 0x370 && a_c < 0x530) || (a_c >= 0x2000 && a_c < 0x2070) || (a_c >= 0x20A0 && a_c < 0x20C0);
+		}
+
+		void Need(const std::string& a_text)
+		{
+			for (const char32_t c : Lang::Decode(a_text)) {
+				if (!AlwaysThere(c) && c < 0x10000 && g_extraChars.insert(c).second) {
+					g_fontsDirty = true;
+				}
+			}
+		}
+
+		std::filesystem::path WindowsFonts()
+		{
+			wchar_t dir[MAX_PATH]{};
+			const UINT n = ::GetWindowsDirectoryW(dir, MAX_PATH);
+			return n ? std::filesystem::path(dir) / L"Fonts" : std::filesystem::path(L"C:\\Windows\\Fonts");
+		}
+	}
+
+	void NeedGlyphs(const std::string& a_text) { Need(a_text); }
+	bool TakeFontRebuild() { return g_fontsDirty.exchange(false); }
+
 	void SetupUi(float a_screenH)
 	{
 		auto& io = ImGui::GetIO();
 		g_ui = (std::max)(0.6f, a_screenH / 1080.0f) * Config::Get().uiScale;
 		std::error_code ec;
 		const auto      dir = std::filesystem::absolute(std::filesystem::path(L"Data\\SKSE\\Plugins\\Hearthpuzzle\\Fonts"), ec);
-		auto            font = [&](const wchar_t* a_file, float a_size) -> ImFont* {
-            const auto path = dir / a_file;
-            if (!std::filesystem::exists(path, ec)) {
-                return nullptr;
+
+		// the characters: Latin (and its extensions), Greek, Cyrillic, punctuation, always; and every one the
+		// translation and the titles use
+		for (const char32_t c : Lang::AllText()) {
+			if (!AlwaysThere(c) && c < 0x10000) {
+				g_extraChars.insert(c);
+			}
+		}
+		g_fontsDirty = false;
+		static constexpr ImWchar kWest[] = { 0x0020, 0x024F, 0x0370, 0x052F, 0x2000, 0x206F, 0x20A0, 0x20BF, 0 };
+		{
+			ImFontGlyphRangesBuilder b;
+			b.AddRanges(kWest);
+			for (const char32_t c : g_extraChars) {
+				b.AddChar(static_cast<ImWchar>(c));
+			}
+			g_mainRanges.clear();
+			b.BuildRanges(&g_mainRanges);
+			ImFontGlyphRangesBuilder w;
+			w.AddRanges(kWest);
+			g_westRanges.clear();
+			w.BuildRanges(&g_westRanges);
+		}
+		// the East Asian ones, by script (each from the Windows font made for it)
+		ImFontGlyphRangesBuilder han, kana, hangul;
+		bool                     anyHan = false, anyKana = false, anyHangul = false;
+		for (const char32_t c : g_extraChars) {
+			if ((c >= 0x3040 && c < 0x3100) || (c >= 0x31F0 && c < 0x3200) || (c >= 0xFF65 && c < 0xFFA0)) {
+				kana.AddChar(static_cast<ImWchar>(c)), anyKana = true;
+			} else if ((c >= 0x1100 && c < 0x1200) || (c >= 0x3130 && c < 0x3190) || (c >= 0xAC00 && c < 0xD7B0)) {
+				hangul.AddChar(static_cast<ImWchar>(c)), anyHangul = true;
+			} else {
+				han.AddChar(static_cast<ImWchar>(c)), anyHan = true;  // (CJK ideographs, CJK punctuation, full-width forms, the rest)
+			}
+		}
+		g_hanRanges.clear(), g_kanaRanges.clear(), g_hangulRanges.clear();
+		han.BuildRanges(&g_hanRanges);
+		kana.BuildRanges(&g_kanaRanges);
+		hangul.BuildRanges(&g_hangulRanges);
+
+		const auto win = WindowsFonts();
+		auto       firstOf = [&](std::initializer_list<const wchar_t*> a_files) -> std::filesystem::path {
+            for (const auto* f : a_files) {
+                if (std::filesystem::exists(win / f, ec)) {
+                    return win / f;
+                }
             }
-            ImFontConfig fc;
-            fc.OversampleH = 2;
-            fc.OversampleV = 1;
-            return io.Fonts->AddFontFromFileTTF(Art::ToUtf8(path).c_str(), a_size * g_ui, &fc);
+            return {};
 		};
-		F.sans = font(L"BarlowCondensed-Medium.ttf", 19.0f);
+		const auto segoe = firstOf({ L"segoeui.ttf", L"arial.ttf", L"tahoma.ttf" });
+		const auto yahei = firstOf({ L"msyh.ttc", L"msyh.ttf", L"simsun.ttc", L"msjh.ttc" });
+		const auto yugoth = firstOf({ L"YuGothM.ttc", L"meiryo.ttc", L"msgothic.ttc" });
+		const auto malgun = firstOf({ L"malgun.ttf", L"gulim.ttc" });
+
+		// a font from the mod's Fonts folder (or one a translation names), with the Windows fonts merged in under it
+		auto font = [&](std::string_view a_role, const wchar_t* a_file, float a_size) -> ImFont* {
+			std::filesystem::path path = dir / a_file;
+			if (const auto own = Lang::Font(a_role); !own.empty()) {
+				if (const auto p = dir / Art::FromUtf8(own); std::filesystem::exists(p, ec)) {
+					path = p;
+				} else {
+					spdlog::warn("Translation font {} isn't in Hearthpuzzle\\Fonts: the mod's own is used", own);
+				}
+			}
+			if (!std::filesystem::exists(path, ec)) {
+				return nullptr;
+			}
+			ImFontConfig fc;
+			fc.OversampleH = 2;
+			fc.OversampleV = 1;
+			ImFont* f = io.Fonts->AddFontFromFileTTF(Art::ToUtf8(path).c_str(), a_size * g_ui, &fc, g_mainRanges.Data);
+			auto merge = [&](const std::filesystem::path& a_path, const ImVector<ImWchar>& a_ranges, bool a_any) {
+				if (!f || !a_any || a_path.empty() || a_ranges.empty()) {
+					return;
+				}
+				ImFontConfig mc;
+				mc.MergeMode = true;
+				mc.OversampleH = 1;
+				mc.OversampleV = 1;
+				io.Fonts->AddFontFromFileTTF(Art::ToUtf8(a_path).c_str(), a_size * g_ui, &mc, a_ranges.Data);
+			};
+			merge(segoe, g_westRanges, true);  // (the Greek and Cyrillic the mod's fonts don't have)
+			merge(yugoth, g_kanaRanges, anyKana);
+			merge(malgun, g_hangulRanges, anyHangul);
+			merge(yahei, g_hanRanges, anyHan);
+			merge(yugoth, g_hanRanges, anyHan && yahei.empty());
+			return f;
+		};
+		F.sans = font("Text", L"BarlowCondensed-Medium.ttf", 19.0f);
 		if (!F.sans) {
 			ImFontConfig cfg;
 			cfg.SizePixels = 15.0f * g_ui;
 			F.sans = io.Fonts->AddFontDefault(&cfg);
 		}
-		F.tiny = font(L"BarlowCondensed-Medium.ttf", 15.0f);
-		F.key = font(L"BarlowCondensed-SemiBold.ttf", 13.0f);
-		F.menu = font(L"BarlowCondensed-Medium.ttf", 22.0f);
-		F.toast = font(L"BarlowCondensed-Medium.ttf", 44.0f);
-		F.title = font(L"IMFellEnglishSC-Regular.ttf", 30.0f);
+		F.tiny = font("Text", L"BarlowCondensed-Medium.ttf", 15.0f);
+		F.key = font("Keys", L"BarlowCondensed-SemiBold.ttf", 13.0f);
+		F.menu = font("Text", L"BarlowCondensed-Medium.ttf", 22.0f);
+		F.toast = font("Text", L"BarlowCondensed-Medium.ttf", 44.0f);
+		F.title = font("Title", L"IMFellEnglishSC-Regular.ttf", 30.0f);
+		spdlog::info("Fonts: {} characters beyond Latin, Greek and Cyrillic ({})", g_extraChars.size(), Lang::Language());
 		for (ImFont** f : { &F.tiny, &F.key, &F.menu, &F.toast, &F.title }) {
 			if (!*f) {
 				*f = F.sans;
@@ -2014,12 +2136,13 @@ namespace Table
 		const ImU32 z = Alpha(kBlack, 0.0f);
 		dl->AddRectFilledMultiColor(ImVec2(0, H - S(230)), ImVec2(W, H), z, z, Alpha(kBlack, 0.75f), Alpha(kBlack, 0.75f));
 		const float top = H - S(176);
-		TextC(dl, F.tiny, cx, top, kGrey, h.frame ? "HANGING" : "SETTING DOWN", 0.32f, 0.8f);
+		TextC(dl, F.tiny, cx, top, kGrey, Upper(T(h.frame ? "$HP_Hanging" : "$HP_SettingDown")), 0.32f, 0.8f);
+		NeedGlyphs(h.title);
 		TextC(dl, F.title, cx, top + S(18), kWhite, h.title, 0.01f, 0.9f);
 		DiamondRule(dl, cx, top + S(60), S(460));
 		if (h.frame) {
-			const auto line = fmt::format("{}   \xC2\xB7   {} / {}   \xC2\xB7   size {:.0f}%   \xC2\xB7   off the wall {:+.2f}", h.frameName, h.frameNo, h.frameCount,
-				h.scale * 100.0f, h.distance);
+			const auto line = F("$HP_PlaceStatus", { h.frameName, std::to_string(h.frameNo), std::to_string(h.frameCount), fmt::format("{:.0f}", h.scale * 100.0f),
+				fmt::format("{:+.2f}", h.distance) });
 			TextC(dl, F.tiny, cx, top + S(72), kWhite, Upper(line), 0.24f, 0.8f);
 		}
 		if (!h.why.empty()) {
@@ -2036,26 +2159,26 @@ namespace Table
 		const int           r = Config::Get().resizeWith;
 		if (Overlay::UsingPad()) {
 			if (h.frame) {
-				ps.push_back({ -1, { "RT" }, "Hang it" });
-				ps.push_back({ -1, { "LB", "RB" }, "Size" });
-				ps.push_back({ -1, { "LEFT", "RIGHT" }, "Frame" });
-				ps.push_back({ -1, { "UP", "DOWN" }, "Off the wall" });
+				ps.push_back({ -1, { "RT" }, T("$HP_HangIt") });
+				ps.push_back({ -1, { "LB", "RB" }, T("$HP_Size") });
+				ps.push_back({ -1, { "LEFT", "RIGHT" }, T("$HP_Frame") });
+				ps.push_back({ -1, { "UP", "DOWN" }, T("$HP_OffWall") });
 			} else {
-				ps.push_back({ -1, { "RT" }, "Put it here" });
-				ps.push_back({ -1, { "LB", "RB" }, "Turn" });
+				ps.push_back({ -1, { "RT" }, T("$HP_PutHere") });
+				ps.push_back({ -1, { "LB", "RB" }, T("$HP_TurnIt") });
 			}
-			ps.push_back({ -1, { "B" }, "Cancel" });
+			ps.push_back({ -1, { "B" }, T("$HP_Cancel") });
 		} else if (h.frame) {
-			ps.push_back({ 0, {}, "Hang it" });
-			ps.push_back({ r == 1 ? -1 : 2, r == 2 ? std::vector<const char*>{} : std::vector<const char*>{ "LEFT", "RIGHT" }, "Size" });
-			ps.push_back({ r == 1 ? -1 : 2, r == 2 ? std::vector<const char*>{ "SHIFT" } : std::vector<const char*>{ "SHIFT", "LEFT", "RIGHT" }, "Frame" });
-			ps.push_back({ -1, { "UP", "DOWN" }, "Off the wall" });
+			ps.push_back({ 0, {}, T("$HP_HangIt") });
+			ps.push_back({ r == 1 ? -1 : 2, r == 2 ? std::vector<const char*>{} : std::vector<const char*>{ "LEFT", "RIGHT" }, T("$HP_Size") });
+			ps.push_back({ r == 1 ? -1 : 2, r == 2 ? std::vector<const char*>{ "SHIFT" } : std::vector<const char*>{ "SHIFT", "LEFT", "RIGHT" }, T("$HP_Frame") });
+			ps.push_back({ -1, { "UP", "DOWN" }, T("$HP_OffWall") });
 		} else {
-			ps.push_back({ 0, {}, "Put it here" });
-			ps.push_back({ 2, { "LEFT", "RIGHT" }, "Turn" });
+			ps.push_back({ 0, {}, T("$HP_PutHere") });
+			ps.push_back({ 2, { "LEFT", "RIGHT" }, T("$HP_TurnIt") });
 		}
 		if (!Overlay::UsingPad()) {
-			ps.push_back({ 1, { "ESC" }, "Cancel" });
+			ps.push_back({ 1, { "ESC" }, T("$HP_Cancel") });
 		}
 		const float iw = S(15), g = S(6), sep = S(34);
 		auto        width = [&](const Prompt& p) {
@@ -2136,7 +2259,7 @@ namespace Table
 			g_pixels.clear();
 			g_pixels.shrink_to_fit();
 			if (!g_tex) {
-				g_error = "The picture couldn't be shown (no texture)";
+				g_error = T("$HP_NoTexture");
 			}
 		}
 		for (const int k : Overlay::TakeKeys()) {

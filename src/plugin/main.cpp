@@ -14,6 +14,7 @@
 
 #include "Art.h"
 #include "Config.h"
+#include "Lang.h"
 #include "Menu.h"
 #include "Overlay.h"
 #include "Place.h"
@@ -256,10 +257,9 @@ namespace
 	void OnMessage(SKSE::MessagingInterface::Message* a_msg)
 	{
 		switch (a_msg->type) {
-		case SKSE::MessagingInterface::kPostLoad:
-			Menu::Register();
-			break;
 		case SKSE::MessagingInterface::kDataLoaded:
+			Lang::Load();       // (the game's sLanguage is known by now)
+			Menu::Register();   // (its page's names in that language)
 			if (!Puzzles::Init()) {
 				spdlog::error("Some records are missing - is Hearthpuzzle.esp enabled?");
 			}

@@ -18,6 +18,7 @@ namespace Config
 		int   background = 0;      // what the pieces lie on (Table3D::kSurfaceNames: Linen, Parchment, Stone, Slate, Green baize, Charcoal)
 		float tableTilt = 54.0f;   // how far the table's tipped toward you, degrees (90: straight down)
 		int   pictureSize = 2048;    // the picture's long side while you play (pixels)
+		std::string language;        // the translation to use (ENGLISH, RUSSIAN ...): "" = the game's own (sLanguage)
 
 		// [Puzzles] how many pieces each size has (about: the grid fits the picture)
 		int pieces[4] = { 48, 108, 300, 500 };
@@ -47,6 +48,6 @@ namespace Config
 	void          Save();  // what's set now, into the INI
 	std::string   IniPath();
 
-	// The size names: Small, Medium, Large, Extra Large
-	const char* SizeName(int a_size);
+	// The size names: Small, Medium, Large, Extra Large (in the language in use)
+	const std::string& SizeName(int a_size);
 }

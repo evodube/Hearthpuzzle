@@ -1,6 +1,7 @@
 // Hearthpuzzle - jigsaw puzzles from your own pictures in Skyrim Special Edition.
 // Copyright (C) 2026 evodube. GPL-3.0 (LICENSE.txt).
 #include "Config.h"
+#include "Lang.h"
 
 namespace Config
 {
@@ -21,6 +22,20 @@ namespace Config
 			return end != buf && std::isfinite(v) ? v : a_default;
 		}
 
+		std::string ReadString(const char* a_section, const char* a_key)
+		{
+			char buf[128]{};
+			::GetPrivateProfileStringA(a_section, a_key, "", buf, sizeof buf, g_ini.c_str());
+			std::string s = buf;
+			if (const auto c = s.find(';'); c != std::string::npos) {  // (a comment after it)
+				s.resize(c);
+			}
+			while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) {
+				s.pop_back();
+			}
+			return s;
+		}
+
 		int ReadInt(const char* a_section, const char* a_key, int a_default)
 		{
 			char buf[64]{};
@@ -38,10 +53,10 @@ namespace Config
 	Values&       Edit() { return g_values; }
 	std::string   IniPath() { return g_ini; }
 
-	const char* SizeName(int a_size)
+	const std::string& SizeName(int a_size)
 	{
-		static constexpr const char* kNames[4] = { "Small", "Medium", "Large", "Extra Large" };
-		return kNames[std::clamp(a_size, 0, 3)];
+		static constexpr std::string_view kKeys[4] = { "$HP_Small", "$HP_Medium", "$HP_Large", "$HP_ExtraLarge" };
+		return Lang::T(kKeys[std::clamp(a_size, 0, 3)]);
 	}
 
 	void Load()
@@ -59,6 +74,7 @@ namespace Config
 		v.screenshotsFirst = ReadInt("Puzzles", "bScreenshotsFirst", v.screenshotsFirst ? 1 : 0) != 0;
 		v.tableTilt = std::clamp(ReadFloat("General", "fTableTilt", v.tableTilt), 25.0f, 89.0f);
 		v.pictureSize = std::clamp(ReadInt("General", "iPictureSize", v.pictureSize), 512, 4096);
+		v.language = ReadString("General", "sLanguage");
 		static constexpr const char* kKeys[4] = { "iSmall", "iMedium", "iLarge", "iExtraLarge" };
 		for (int i = 0; i < 4; ++i) {
 			v.pieces[i] = std::clamp(ReadInt("Puzzles", kKeys[i], v.pieces[i]), 6, 1500);

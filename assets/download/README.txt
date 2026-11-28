@@ -36,6 +36,7 @@ Playing (keyboard and mouse / controller):
   - Activate a hung puzzle for its frame menu: change the frame, size, closer / further, move, take down.
 
 Settings: Data\SKSE\Plugins\Hearthpuzzle.ini, or the Hearthpuzzle page in SKSE Menu Framework.
+Translations: Data\Interface\Translations\Hearthpuzzle_<LANGUAGE>.txt, picked by the game's language (TRANSLATING.txt).
 Log: Documents\My Games\Skyrim Special Edition\SKSE\Hearthpuzzle.log
 
 Source and license (GPL-3.0): https://github.com/evodube/Hearthpuzzle

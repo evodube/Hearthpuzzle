@@ -5,6 +5,7 @@
 #include "Art.h"
 #include "Config.h"
 #include "Frames.h"
+#include "Lang.h"
 #include "Puzzles.h"
 
 namespace Place
@@ -112,18 +113,18 @@ namespace Place
 			const bool box = a_pl.mode == Mode::Box;
 			const auto hit = RaycastFromCamera(box ? kFloorReach : kWallReach);
 			if (!hit) {
-				a_whyNot = box ? "Aim at a table or the floor nearer you" : "Nothing in reach - aim at a wall nearer you";
+				a_whyNot = Lang::T(box ? "$HP_AimNearer" : "$HP_AimWall").c_str();  // (its texts last as long as the game)
 				return std::nullopt;
 			}
 			if (hit->ref && hit->ref->Is(RE::FormType::ActorCharacter)) {
-				a_whyNot = "Not on someone";
+				a_whyNot = Lang::T("$HP_NotOnSomeone").c_str();
 				return std::nullopt;
 			}
 			const auto& n = hit->normal;
 			Pose        pose;
 			if (box) {
 				if (n.z < 0.7f) {
-					a_whyNot = "That's not level - aim at a table or the floor";
+					a_whyNot = Lang::T("$HP_NotLevel").c_str();
 					return std::nullopt;
 				}
 				pose.pos = hit->pos;
@@ -135,7 +136,7 @@ namespace Place
 			}
 			const float nlen = std::sqrt(n.x * n.x + n.y * n.y);
 			if (std::fabs(n.z) > 0.6f || nlen < 0.3f) {
-				a_whyNot = "That's not a wall - aim at something upright";
+				a_whyNot = Lang::T("$HP_NotWall").c_str();
 				return std::nullopt;
 			}
 			const float nx = n.x / nlen, ny = n.y / nlen;
@@ -245,7 +246,7 @@ namespace Place
 				} else if (cell && cell != g_placeCell && (cell->IsInteriorCell() || g_placeCell->IsInteriorCell() || world != g_placeWorld)) {
 					DeletePreview();
 					Cancel(false);
-					Art::Notify("Setting it down cancelled - you left the area");
+					Art::Notify(Lang::T("$HP_LeftArea"));
 					return;
 				}
 			}
@@ -304,20 +305,20 @@ namespace Place
 			const char* why = nullptr;
 			const auto  pose = ComputePose(*pl, why);
 			if (!pose) {
-				Art::Notify(why ? why : "It can't go here");
+				Art::Notify(why ? std::string(why) : Lang::T("$HP_CantGoHere"));
 				return;
 			}
 			auto* base = BaseFor(*pl);
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			if (!base || !player) {
-				Art::Notify("Hearthpuzzle: a record is missing - is Hearthpuzzle.esp enabled?");
+				Art::Notify(Lang::T("$HP_RecordMissing"));
 				return;
 			}
 			auto handle = RE::TESDataHandler::GetSingleton()->CreateReferenceAtLocation(base, pose->pos, { 0.0f, 0.0f, pose->angleZ },
 				player->GetParentCell(), player->GetWorldspace(), nullptr, nullptr, RE::ObjectRefHandle(), true, true);
 			auto ref = handle.get();
 			if (!ref) {
-				Art::Notify("Hearthpuzzle: it couldn't be put here");
+				Art::Notify(Lang::T("$HP_CouldntPut"));
 				return;
 			}
 			if (pl->mode == Mode::Box) {
@@ -339,7 +340,7 @@ namespace Place
 		{
 			Puzzles::View v;
 			if (!Puzzles::Get(a_pl.slot, v)) {
-				Art::Notify("This puzzle is empty");
+				Art::Notify(Lang::T("$HP_PuzzleEmpty"));
 				return;
 			}
 			a_pl.title = v.title;
@@ -406,7 +407,7 @@ namespace Place
 		a_out.why = g_why;
 		if (a_out.frame) {
 			const int sh = g_placement->shape;
-			a_out.frameName = g_placement->bare ? "No frame" : Frames::kStyleNames[Frames::Index(sh, g_placement->style)];
+			a_out.frameName = g_placement->bare ? Lang::T("$HP_NoFrame") : Lang::FrameName(Frames::Index(sh, g_placement->style));
 			a_out.frameNo = g_placement->bare ? Frames::StyleCount(sh) + 1 : g_placement->style + 1;
 			a_out.frameCount = Frames::StyleCount(sh) + 1;
 			a_out.scale = g_placement->scale;
@@ -491,7 +492,7 @@ namespace Place
 				old->SetCollision(true);
 			}
 			if (a_notify) {
-				Art::Notify("Cancelled");
+				Art::Notify(Lang::T("$HP_Cancelled"));
 			}
 		});
 	}

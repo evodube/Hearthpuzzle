@@ -18,6 +18,8 @@ namespace Table
 
 	// Render thread (from the overlay)
 	void SetupUi(float a_screenH);
+	void NeedGlyphs(const std::string& a_text);  // these letters in the fonts (built again before the next frame if new)
+	bool TakeFontRebuild();                      // the fonts need building again (and it's taken: the caller does it)
 	void DrawUi();
 	void Housekeeping();  // each Present, open or not (frees what the last table drew with)
 	void DrawPlaceHint();  // while placing a box or a frame: what it is, and the keys (in the table's look)

@@ -5,6 +5,7 @@
 #include "Art.h"
 #include "Config.h"
 #include "Dds.h"
+#include "Lang.h"
 #include "Pictures.h"
 #include "Place.h"
 #include "Table.h"
@@ -274,7 +275,7 @@ namespace Overlay
 			const bool                ok = Grab(a_sc, px, w, h);
 			ShotDone();
 			if (!ok) {
-				Art::Notify("Hearthpuzzle: the screenshot couldn't be taken (see Hearthpuzzle.log)");
+				Art::Notify(Lang::T("$HP_ShotNotTaken"));
 				return;
 			}
 			std::thread([px = std::move(px), w, h, where = g_shotPlace] {
@@ -285,10 +286,10 @@ namespace Overlay
 				std::string err;
 				if (Dds::WritePng(path, px.data(), w, h, err)) {
 					spdlog::info("Screenshot {}x{} saved: {}", w, h, Art::ToUtf8(path));
-					Art::Notify(fmt::format("Screenshot of {} kept for puzzles", where));
+					Art::Notify(Lang::F("$HP_ScreenshotKept", { where }));
 				} else {
 					spdlog::error("Screenshot couldn't be saved to {}: {}", Art::ToUtf8(path), err);
-					Art::Notify("Hearthpuzzle: the screenshot couldn't be saved (see Hearthpuzzle.log)");
+					Art::Notify(Lang::T("$HP_ShotNotSaved"));
 				}
 			}).detach();
 		}
@@ -861,6 +862,14 @@ namespace Overlay
 			}
 			DrainInput();
 			io.MouseDrawCursor = g_open.load();
+
+			// new letters to show (a title in a script not in the fonts yet): the fonts built again, between frames
+			if (Table::TakeFontRebuild()) {
+				ImGui_ImplDX11_InvalidateDeviceObjects();
+				io.Fonts->Clear();
+				Table::SetupUi(a_h);
+				ImGui_ImplDX11_CreateDeviceObjects();
+			}
 
 			ImGui_ImplDX11_NewFrame();
 			ImGui::NewFrame();

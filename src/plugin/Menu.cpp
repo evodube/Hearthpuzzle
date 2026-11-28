@@ -5,6 +5,7 @@
 // rest of the INI. Changes apply at once and can be saved to the INI.
 #include "Menu.h"
 #include "Config.h"
+#include "Lang.h"
 
 #define _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING
 #include "SKSEMenuFramework.h"
@@ -17,10 +18,26 @@ namespace Menu
 
 		bool g_dirty = false;
 
-		void Hint(const char* a_text)
+		using Lang::T;
+
+		void Hint(const std::string& a_text)
 		{
-			UI::TextDisabled("%s", a_text);
+			UI::TextDisabled("%s", a_text.c_str());
 			UI::Spacing();
+		}
+
+		// A slider's value format from a translation: its own "%" made safe ("%%"), "{0}" where the value goes
+		// (a_spec, "%d" or "%.1f"). A translation can never put a printf code of its own in: no crash from a typo.
+		std::string Fmt(std::string_view a_key, const char* a_spec)
+		{
+			std::string s;
+			for (const char c : T(a_key)) {
+				s += c;
+				if (c == '%') {
+					s += '%';
+				}
+			}
+			return Lang::Fill(s, { a_spec });
 		}
 		void Changed(bool a_changed) { g_dirty |= a_changed; }
 
@@ -28,18 +45,18 @@ namespace Menu
 		{
 			UI::Spacing();
 			UI::Separator();
-			if (UI::Button("Save to Hearthpuzzle.ini")) {
+			if (UI::Button(T("$HP_MenuSave").c_str())) {
 				Config::Save();
 				g_dirty = false;
 			}
 			UI::SameLine();
-			if (UI::Button("Undo changes")) {
+			if (UI::Button(T("$HP_MenuUndo").c_str())) {
 				Config::Load();
 				g_dirty = false;
 			}
 			if (g_dirty) {
 				UI::SameLine();
-				UI::TextDisabled("(not saved yet: changes last until you quit)");
+				UI::TextDisabled("%s", T("$HP_MenuNotSaved").c_str());
 			}
 		}
 
@@ -72,9 +89,9 @@ namespace Menu
 			}
 		}
 
-		void Preset(const char* a_label, std::array<int, 4> a_c)
+		void Preset(std::string_view a_key, std::array<int, 4> a_c)
 		{
-			if (UI::Button(a_label)) {
+			if (UI::Button(T(a_key).c_str())) {
 				for (int k = 0; k < 4; ++k) {
 					Config::Edit().chance[k] = a_c[k];
 				}
@@ -85,33 +102,33 @@ namespace Menu
 		void __stdcall Difficulty()
 		{
 			auto& v = Config::Edit();
-			UI::SeparatorText("How often each size comes out");
-			Hint("For the puzzles shops and loot make from now on (ones already made keep their size).\n"
-			     "Set one to 100% for only that size: the others go to 0. Moving one shares what's left among the rest.");
+			UI::SeparatorText(T("$HP_MenuHowOften").c_str());
+			Hint(T("$HP_MenuHowOftenHint"));
 			for (int k = 0; k < 4; ++k) {
-				int  c = v.chance[k];
-				char label[64];
-				std::snprintf(label, sizeof label, "%s (%d pieces)", Config::SizeName(k), v.pieces[k]);
-				if (UI::SliderInt(label, &c, 0, 100, "%d%%")) {
+				int        c = v.chance[k];
+				const auto label = Lang::F("$HP_MenuSizeChance", { Config::SizeName(k), std::to_string(v.pieces[k]) }) + "##chance" + std::to_string(k);
+				if (UI::SliderInt(label.c_str(), &c, 0, 100, "%d%%")) {
 					SetChance(k, c);
 					g_dirty = true;
 				}
 			}
 			UI::Spacing();
-			Preset("Small only", { 100, 0, 0, 0 });
+			Preset("$HP_MenuPresetSmall", { 100, 0, 0, 0 });
 			UI::SameLine();
-			Preset("Easy", { 50, 40, 10, 0 });
+			Preset("$HP_MenuPresetEasy", { 50, 40, 10, 0 });
 			UI::SameLine();
-			Preset("Mixed (default)", { 25, 37, 25, 13 });
+			Preset("$HP_MenuPresetMixed", { 25, 37, 25, 13 });
 			UI::SameLine();
-			Preset("Hard", { 0, 10, 45, 45 });
+			Preset("$HP_MenuPresetHard", { 0, 10, 45, 45 });
 			UI::SameLine();
-			Preset("Extra large only", { 0, 0, 0, 100 });
+			Preset("$HP_MenuPresetXL", { 0, 0, 0, 100 });
 
-			UI::SeparatorText("Pieces in each size");
-			Hint("About how many: the grid fits the picture, so 500 may come out as 494. For puzzles not started yet.");
+			UI::SeparatorText(T("$HP_MenuPieces").c_str());
+			Hint(T("$HP_MenuPiecesHint"));
+			const auto pieces = Fmt("$HP_MenuNPieces", "%d");
 			for (int k = 0; k < 4; ++k) {
-				Changed(UI::SliderInt(Config::SizeName(k), &v.pieces[k], 6, 1500, "%d pieces"));
+				const auto label = Config::SizeName(k) + "##pieces" + std::to_string(k);
+				Changed(UI::SliderInt(label.c_str(), &v.pieces[k], 6, 1500, pieces.c_str()));
 			}
 			SaveRow();
 		}
@@ -119,16 +136,16 @@ namespace Menu
 		void __stdcall Finding()
 		{
 			auto& v = Config::Edit();
-			UI::SeparatorText("Shops");
-			Changed(UI::Checkbox("Screenshots first", &v.screenshotsFirst));
-			Hint("New puzzles use your screenshots first, the newest one that isn't a puzzle yet; then your other pictures.");
-			Changed(UI::Checkbox("General goods merchants sell puzzles", &v.shops));
-			Changed(UI::SliderInt("At most, each", &v.perShop, 0, 6, "%d at a time"));
-			Changed(UI::SliderFloat("New lot every", &v.restockDays, 0.0f, 30.0f, "%.1f days"));
-			Hint("Each picture becomes a puzzle only once: fewer, less often, makes your pictures last longer.");
-			UI::SeparatorText("Loot");
+			UI::SeparatorText(T("$HP_MenuShops").c_str());
+			Changed(UI::Checkbox(T("$HP_MenuScreenshotsFirst").c_str(), &v.screenshotsFirst));
+			Hint(T("$HP_MenuScreenshotsFirstHint"));
+			Changed(UI::Checkbox(T("$HP_MenuMerchants").c_str(), &v.shops));
+			Changed(UI::SliderInt(T("$HP_MenuAtMost").c_str(), &v.perShop, 0, 6, Fmt("$HP_MenuAtATime", "%d").c_str()));
+			Changed(UI::SliderFloat(T("$HP_MenuNewLot").c_str(), &v.restockDays, 0.0f, 30.0f, Fmt("$HP_MenuDays", "%.1f").c_str()));
+			Hint(T("$HP_MenuLastLonger"));
+			UI::SeparatorText(T("$HP_MenuLoot").c_str());
 			float pct = v.lootChance * 100.0f;
-			if (UI::SliderFloat("Someone killed carries one", &pct, 0.0f, 100.0f, "%.1f%%")) {
+			if (UI::SliderFloat(T("$HP_MenuKilled").c_str(), &pct, 0.0f, 100.0f, "%.1f%%")) {
 				v.lootChance = pct / 100.0f;
 				g_dirty = true;
 			}
@@ -142,7 +159,7 @@ namespace Menu
 			int         code;
 		};
 		constexpr Key kKeys[] = {
-			{ "None (no screenshots)", 0 }, { "F1", 0x3B }, { "F2", 0x3C }, { "F3", 0x3D }, { "F4", 0x3E }, { "F5", 0x3F }, { "F6", 0x40 }, { "F7", 0x41 },
+			{ "-", 0 },  // (none: shown as $HP_MenuNoKey) { "F1", 0x3B }, { "F2", 0x3C }, { "F3", 0x3D }, { "F4", 0x3E }, { "F5", 0x3F }, { "F6", 0x40 }, { "F7", 0x41 },
 			{ "F8", 0x42 }, { "F9", 0x43 }, { "F10", 0x44 }, { "F11", 0x57 }, { "F12", 0x58 }, { "Insert", 0xD2 }, { "Delete", 0xD3 }, { "Home", 0xC7 },
 			{ "End", 0xCF }, { "Page Up", 0xC9 }, { "Page Down", 0xD1 }, { "Pause", 0xC5 }, { "Scroll Lock", 0x46 }, { "` (grave)", 0x29 },
 			{ "Num 0", 0x52 }, { "Num 1", 0x4F }, { "Num 2", 0x50 }, { "Num 3", 0x51 }, { "Num 4", 0x4B }, { "Num 5", 0x4C }, { "Num 6", 0x4D },
@@ -158,23 +175,21 @@ namespace Menu
 		void __stdcall Hotkeys()
 		{
 			auto& v = Config::Edit();
-			UI::SeparatorText("Screenshot");
-			char current[48];
-			const char* name = nullptr;
+			UI::SeparatorText(T("$HP_MenuScreenshot").c_str());
+			auto keyName = [](const Key& a_k) { return a_k.code == 0 ? T("$HP_MenuNoKey") : std::string(a_k.name); };
+			std::string current;
 			for (const auto& k : kKeys) {
 				if (k.code == v.screenshotKey) {
-					name = k.name;
+					current = keyName(k);
 				}
 			}
-			if (name) {
-				std::snprintf(current, sizeof current, "%s", name);
-			} else {
-				std::snprintf(current, sizeof current, "Key 0x%02X", v.screenshotKey);  // (set by hand in the INI)
+			if (current.empty()) {
+				current = Lang::F("$HP_MenuKeyCode", { fmt::format("{:02X}", v.screenshotKey) });  // (set by hand in the INI)
 			}
-			if (UI::BeginCombo("Screenshot key", current)) {
+			if (UI::BeginCombo(T("$HP_MenuScreenshotKey").c_str(), current.c_str())) {
 				for (const auto& k : kKeys) {
 					const bool on = k.code == v.screenshotKey;
-					if (UI::Selectable(k.name, on)) {
+					if (UI::Selectable((keyName(k) + "##" + std::to_string(k.code)).c_str(), on)) {
 						v.screenshotKey = k.code;
 						g_dirty = true;
 					}
@@ -184,29 +199,34 @@ namespace Menu
 				}
 				UI::EndCombo();
 			}
-			Hint("Takes a screenshot without the HUD for your puzzles (Images\\Screenshots). Works at once.\n"
-			     "Pick a key nothing else uses: other mods' keys aren't checked, and a key the game uses still does its own thing too.");
+			Hint(T("$HP_MenuScreenshotHint"));
 			SaveRow();
 		}
 
 		void __stdcall Table()
 		{
 			auto& v = Config::Edit();
-			UI::SeparatorText("The puzzle table");
-			Changed(UI::SliderFloat("Sound volume", &v.soundVolume, 0.0f, 1.0f, "%.2f"));
-			Hint("Pieces joining, the lid, finishing (0 for none).");
-			static constexpr const char* kBg[6] = { "Linen", "Parchment", "Stone", "Slate", "Green baize", "Charcoal" };
-			Changed(UI::SliderInt("Background", &v.background, 0, 5, kBg[std::clamp(v.background, 0, 5)]));
-			Hint("What the pieces lie on, inside the frame (B at the table).");
-			Changed(UI::SliderFloat("Table tilt", &v.tableTilt, 25.0f, 89.0f, "%.0f degrees"));
-			Hint("How far the table tips toward you: 89 looks straight down (T at the table).");
-			Changed(UI::Checkbox("Quiet the world while puzzling", &v.muteWorld));
-			Hint("Fires, wind and voices hush at the table and come back when you close it. Your audio settings aren't changed.");
-			Changed(UI::SliderFloat("Music volume", &v.musicVolume, 0.0f, 1.0f, "%.2f"));
-			Hint("The tavern music while you puzzle (0 for none). Changes at once; tracks are the .ogg files in Hearthpuzzle\\Music.");
-			Changed(UI::SliderFloat("Mouse speed", &v.mouseSpeed, 0.1f, 4.0f, "%.2f"));
-			Changed(UI::SliderFloat("Interface size", &v.uiScale, 0.5f, 2.0f, "%.2f"));
-			Hint("The table's buttons and text: from the next time the game starts.");
+			UI::SeparatorText(T("$HP_MenuTheTable").c_str());
+			Changed(UI::SliderFloat(T("$HP_MenuSound").c_str(), &v.soundVolume, 0.0f, 1.0f, "%.2f"));
+			Hint(T("$HP_MenuSoundHint"));
+			std::string cloth;  // (the cloth's name as the slider's text: its "%" made safe)
+			for (const char c : T("$HP_Cloth" + std::to_string(std::clamp(v.background, 0, 5)))) {
+				cloth += c;
+				if (c == '%') {
+					cloth += '%';
+				}
+			}
+			Changed(UI::SliderInt(T("$HP_MenuBackground").c_str(), &v.background, 0, 5, cloth.c_str()));
+			Hint(T("$HP_MenuBackgroundHint"));
+			Changed(UI::SliderFloat(T("$HP_MenuTilt").c_str(), &v.tableTilt, 25.0f, 89.0f, Fmt("$HP_MenuDegrees", "%.0f").c_str()));
+			Hint(T("$HP_MenuTiltHint"));
+			Changed(UI::Checkbox(T("$HP_MenuQuiet").c_str(), &v.muteWorld));
+			Hint(T("$HP_MenuQuietHint"));
+			Changed(UI::SliderFloat(T("$HP_MenuMusic").c_str(), &v.musicVolume, 0.0f, 1.0f, "%.2f"));
+			Hint(T("$HP_MenuMusicHint"));
+			Changed(UI::SliderFloat(T("$HP_MenuMouse").c_str(), &v.mouseSpeed, 0.1f, 4.0f, "%.2f"));
+			Changed(UI::SliderFloat(T("$HP_MenuUiSize").c_str(), &v.uiScale, 0.5f, 2.0f, "%.2f"));
+			Hint(T("$HP_MenuUiSizeHint"));
 			SaveRow();
 		}
 	}
@@ -218,10 +238,10 @@ namespace Menu
 			return;
 		}
 		SKSEMenuFramework::SetSection("Hearthpuzzle");
-		SKSEMenuFramework::AddSectionItem("Difficulty", Difficulty);
-		SKSEMenuFramework::AddSectionItem("Shops and loot", Finding);
-		SKSEMenuFramework::AddSectionItem("Table", Table);
-		SKSEMenuFramework::AddSectionItem("Hotkeys", Hotkeys);
+		SKSEMenuFramework::AddSectionItem(T("$HP_MenuDifficulty"), Difficulty);
+		SKSEMenuFramework::AddSectionItem(T("$HP_MenuShopsLoot"), Finding);
+		SKSEMenuFramework::AddSectionItem(T("$HP_MenuTable"), Table);
+		SKSEMenuFramework::AddSectionItem(T("$HP_MenuHotkeys"), Hotkeys);
 		spdlog::info("Settings page added to SKSE Menu Framework");
 	}
 }
