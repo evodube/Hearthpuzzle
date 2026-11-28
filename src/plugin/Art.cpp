@@ -284,8 +284,6 @@ namespace Art
 
 	void SetInventoryLookup(InventoryLookup a_fn) { g_invLookup = std::move(a_fn); }
 
-	}
-
 	// The inventory's 3D preview is its own copy of the item's model: a puzzle shown there gets its picture too
 	void TickInventory()
 	{
