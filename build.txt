@@ -1,0 +1,8 @@
+
+  CommonLibSSE.vcxproj -> D:\a\Hearthpuzzle\Hearthpuzzle\build\extern\CommonLibSSE-NG\Release\CommonLibSSE.lib
+  Lang.cpp
+  Overlay.cpp
+  Puzzles.cpp
+  Generating Code...
+     Creating library D:/a/Hearthpuzzle/Hearthpuzzle/build/Release/Hearthpuzzle.lib and object D:/a/Hearthpuzzle/Hearthpuzzle/build/Release/Hearthpuzzle.exp
+  Hearthpuzzle.vcxproj -> D:\a\Hearthpuzzle\Hearthpuzzle\build\Release\Hearthpuzzle.dll
