@@ -46,7 +46,8 @@ namespace Overlay
 		// a controller: the left stick moves the pointer (the right one turns the table, or finely moves the pointer
 		// where there's no table), A is the left button, X / LT the right
 		std::atomic<float> g_stickL[2]{}, g_stickR[2]{};
-		std::atomic<bool>  g_padHeld{ false };
+		std::atomic<bool>  g_padHeld{ false };       // A / RT: the left button, held on the pad
+		std::atomic<bool>  g_padRightHeld{ false };  // X / LT: the right one
 		std::atomic<bool>  g_usingPad{ false };  // the last thing touched was the controller (the prompts show its buttons)
 		// the table drawn in the game's own UI pass this frame (its menu's PostDisplay): Present leaves it be
 		std::atomic<bool>  g_drewInMenu{ false };
@@ -464,6 +465,7 @@ namespace Overlay
 						g_padHeld = down;
 						Push({ InputMsg::Kind::MouseButton, g_mx.load(), g_my.load(), 0, down });
 					} else if (code == Pad::kX || code == Pad::kLeftTrigger) {  // the right one (moves the table)
+						g_padRightHeld = down;
 						Push({ InputMsg::Kind::MouseButton, g_mx.load(), g_my.load(), 1, down });
 					} else if (code == Pad::kLeftShoulder || code == Pad::kRightShoulder) {
 						if (down) {
@@ -632,7 +634,7 @@ namespace Overlay
 			// a release the game never saw (alt-tab, the Steam overlay): let go
 			static constexpr int kVk[3] = { VK_LBUTTON, VK_RBUTTON, VK_MBUTTON };
 			for (int b = 0; b < 3; ++b) {
-				if (io.MouseDown[b] && !(b == 0 && g_padHeld) && (::GetAsyncKeyState(kVk[b]) & 0x8000) == 0) {
+				if (io.MouseDown[b] && !(b == 0 && g_padHeld) && !(b == 1 && g_padRightHeld) && (::GetAsyncKeyState(kVk[b]) & 0x8000) == 0) {
 					io.AddMouseButtonEvent(b, false);
 				}
 			}
@@ -749,6 +751,13 @@ namespace Overlay
 			g_input.clear();
 			g_keys.clear();
 		}
+		// (a stick or a trigger left where it was last time isn't still pushed)
+		for (auto* st : { &g_stickL, &g_stickR }) {
+			(*st)[0] = 0.0f;
+			(*st)[1] = 0.0f;
+		}
+		g_padHeld = false;
+		g_padRightHeld = false;
 		if (a_open) {
 			g_center = true;
 		}
