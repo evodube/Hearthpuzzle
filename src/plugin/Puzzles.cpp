@@ -1351,6 +1351,26 @@ namespace Puzzles
 		s.known = true;
 	}
 
+	void SetSize(int a_slot, int a_size, int a_cols, int a_rows)
+	{
+		if (a_slot < 0 || a_slot >= EspIds::kSlots) {
+			return;
+		}
+		{
+			std::lock_guard lk(g_mtx);
+			auto&           s = g_slots[a_slot];
+			if (!s.used || s.finished) {
+				return;
+			}
+			s.size = std::clamp(a_size, 0, 3);
+			s.cols = a_cols;
+			s.rows = a_rows;
+			s.state.clear();
+			spdlog::info("Puzzle {}: re-cut {} ({}x{})", a_slot + 1, Config::SizeName(s.size), a_cols, a_rows);
+		}
+		SKSE::GetTaskInterface()->AddTask([a_slot] { NameBook(a_slot); });  // ("... (N pieces)", and its worth)
+	}
+
 	void PackUp(int a_slot, RE::ObjectRefHandle a_box)
 	{
 		SKSE::GetTaskInterface()->AddTask([a_slot, a_box] {

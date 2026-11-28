@@ -56,6 +56,8 @@ namespace Puzzles
 
 	// From the table (any thread: the game's part runs on the main thread)
 	void SaveProgress(int a_slot, std::vector<std::uint8_t> a_state, int a_cols, int a_rows, int a_shape);
+	// re-cut to another size (0 Small .. 3 Extra Large) and grid: it starts over (its progress goes), renamed to match
+	void SetSize(int a_slot, int a_size, int a_cols, int a_rows);
 	void PackUp(int a_slot, RE::ObjectRefHandle a_box);
 	void Finish(int a_slot, RE::ObjectRefHandle a_box);
 	void TakeDown(int a_slot, RE::ObjectRefHandle a_frame);

@@ -25,7 +25,7 @@ namespace Table
 	namespace
 	{
 		constexpr const char* kMenuName = "HearthpuzzleTable";
-		constexpr int kEsc = 0x01, kR = 0x13, kB = 0x30, kT = 0x14, kSpace = 0x39, kE = 0x12, kF = 0x21, kL = 0x26, kEnter = 0x1C, kLeft = 0xCB, kRight = 0xCD,
+		constexpr int kEsc = 0x01, kR = 0x13, kB = 0x30, kT = 0x14, kSpace = 0x39, kE = 0x12, kF = 0x21, kL = 0x26, kEnter = 0x1C, kLeft = 0xCB, kRight = 0xCD, kD = 0x20, k1 = 0x02,
 		              kMinus = 0x0C, kEquals = 0x0D, kNumMinus = 0x4A, kNumPlus = 0x4E;
 
 		enum class Mode
@@ -97,6 +97,8 @@ namespace Table
 		float g_flashT = 0.0f;
 		bool  g_ghost = false;  // the picture faintly on the board
 		bool  g_lid = true;     // the box's picture in a corner
+		int   g_size = 1;         // the puzzle's size (0 Small .. 3 Extra Large)
+		bool  g_sizeOpen = false; // the difficulty chooser is up
 		bool  g_complete = false;
 		float g_completeT = 0.0f;
 		float g_time = 0.0f;
@@ -408,6 +410,8 @@ namespace Table
 				g_drag = -1;
 				g_flash = -1;
 				g_ghost = false;
+				g_size = std::clamp(v.size, 0, 3);
+				g_sizeOpen = false;
 				g_open = true;
 				g_closing = false;
 				token = ++g_token;
@@ -1035,8 +1039,8 @@ namespace Table
 				return { { "Frame it now", "ENTER" } };
 			}
 			return { { g_ghost ? "Hide picture" : "Show picture", "SPACE" }, { "Gather edges", "E" }, { "Reset view", "F" },
-				{ TableFrameName(), "R" }, { Table3D::kSurfaceNames[std::clamp(Config::Get().background, 0, Table3D::kSurfaceCount - 1)], "B" }, { "Pack up" },
-				{ "Stop for now", "ESC" } };
+				{ TableFrameName(), "R" }, { Table3D::kSurfaceNames[std::clamp(Config::Get().background, 0, Table3D::kSurfaceCount - 1)], "B" },
+				{ Config::SizeName(g_size), "D" }, { "Pack up" }, { "Stop for now", "ESC" } };
 		}
 
 		// done: framed in the frame round the table (it's that puzzle's frame from then on: "Default frame" on the wall)
@@ -1116,9 +1120,70 @@ namespace Table
 			case 2: FitView(); break;
 			case 3: NextTableFrame(1); break;
 			case 4: NextBackground(); break;
-			case 5: PackUp(); break;
+			case 5: g_sizeOpen = true; break;
+			case 6: PackUp(); break;
 			default: RequestClose(); break;
 			}
+		}
+
+		// Difficulty: cut again into another size's pieces, right here. Anything joined comes apart (it starts over)
+		void Recut(int a_size)
+		{
+			g_sizeOpen = false;
+			a_size = std::clamp(a_size, 0, 3);
+			if (a_size == g_size || g_complete) {
+				return;
+			}
+			float bw = 1000.0f, bh = 1000.0f;
+			Puzzles::BoardSize(g_shape, bw, bh);
+			int cols = 0, rows = 0;
+			jig::GridFor(Config::Get().pieces[a_size], bw / bh, cols, rows);
+			const auto  seed = g_puzzle.Seed();
+			jig::Puzzle pz;
+			pz.Cut(cols, rows, bw, bh, seed);
+			pz.Scatter(seed);
+			g_puzzle = std::move(pz);
+			g_size = a_size;
+			g_started = false;
+			g_drag = -1;
+			g_flash = -1;
+			g_fit = true;
+			Puzzles::SetSize(g_slot, a_size, cols, rows);
+		}
+
+		// the difficulty chooser: the four sizes, the one it is now marked
+		void SizeChooser(float W, float H)
+		{
+			const bool   joined = g_puzzle.Placed() > 0;
+			const float  w = S(600), h = S(joined ? 390 : 350);
+			const ImVec2 a(W * 0.5f - w * 0.5f, H * 0.42f - h * 0.5f), b(a.x + w, a.y + h);
+			BeginArea("##size", a, ImVec2(w, h));
+			auto* dl = ImGui::GetWindowDrawList();
+			dl->PushClipRectFullScreen();
+			MsgBox(dl, a, b);
+			TextC(dl, F.menu, W * 0.5f, a.y + S(24), kWhite, "DIFFICULTY", 0.2f, 0.7f);
+			float y = a.y + S(64);
+			if (joined) {
+				TextC(dl, F.tiny, W * 0.5f, y, kGrey, Upper("Changing it starts this puzzle over"), 0.3f, 0.8f);
+				y += S(40);
+			}
+			static constexpr const char* kKeys[4] = { "1", "2", "3", "4" };
+			for (int k = 0; k < 4; ++k) {
+				ImGui::PushID(k);
+				const bool now = k == g_size;
+				Btn        btn{ fmt::format("{} - {} pieces{}", Config::SizeName(k), Config::Get().pieces[k], now ? " (now)" : ""), kKeys[k] };
+				btn.enabled = !now;
+				if (MenuButton("##sz", btn, W * 0.5f, y)) {
+					Recut(k);
+				}
+				ImGui::PopID();
+				y += BtnH() + S(8);
+			}
+			if (MenuButton("##keep", { "Keep it as it is", "ESC" }, W * 0.5f, b.y - S(56))) {
+				g_sizeOpen = false;
+			}
+			dl->PopClipRect();
+			ImGui::End();
 		}
 
 		// waiting for the picture, or it couldn't be read
@@ -1333,8 +1398,13 @@ namespace Table
 				FrameIt();  // done: framed by itself once the banner's had its moment
 			}
 			Toast(ImGui::GetForegroundDrawList(), W, H);
-			DockButtons(W, H);
-			PlayInput();
+			if (g_sizeOpen && !g_complete) {
+				SizeChooser(W, H);  // (the table waits under it)
+			} else {
+				g_sizeOpen = false;
+				DockButtons(W, H);
+				PlayInput();
+			}
 		}
 
 		// ------------------------------------------------------------------ frames: Hearthframe's hang dialog and frame menu
@@ -1931,7 +2001,13 @@ namespace Table
 			}
 		}
 		for (const int k : Overlay::TakeKeys()) {
-			if (k == kEsc) {  // (Esc only: Tab is the game's, and too easy to hit)
+			if (g_sizeOpen && g_mode == Mode::Puzzle) {  // (the difficulty chooser has the keys)
+				if (k == kEsc || k == kD) {
+					g_sizeOpen = false;
+				} else if (k >= k1 && k < k1 + 4) {
+					Recut(k - k1);
+				}
+			} else if (k == kEsc) {  // (Esc only: Tab is the game's, and too easy to hit)
 				RequestClose();
 			} else if (g_mode == Mode::Puzzle && g_ready) {
 				if (g_complete) {
@@ -1950,6 +2026,8 @@ namespace Table
 					NextTableFrame(1);
 				} else if (k == kB) {
 					NextBackground();
+				} else if (k == kD) {
+					g_sizeOpen = true;
 				} else if (k == kT && g_3d) {
 					ToggleTopDown();
 				}
