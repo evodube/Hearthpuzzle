@@ -273,7 +273,13 @@ namespace Art
 		// the picture each of the inventory's models was last given ("" = not ours). Every puzzle shares one inventory
 		// model, and the game keeps it (or the same address) from one puzzle to the next, so a model is painted again
 		// whenever the item it shows wants another picture, not just once
-		std::unordered_map<void*, std::string> g_invShown;
+		struct InvShown
+		{
+			std::string dds;          // the picture the item shown wants
+			bool        painted = false;  // false: its file wasn't there yet (the blank one is on)
+			int         retry = 0;        // ticks till the file is looked for again
+		};
+		std::unordered_map<void*, InvShown> g_invShown;
 	}
 
 	void SetInventoryLookup(InventoryLookup a_fn) { g_invLookup = std::move(a_fn); }
@@ -328,16 +334,24 @@ namespace Art
 				spdlog::info("Inventory preview: item {:08X}, model object {:08X}, its reference's base {:08X}: {}", ids[0], ids[1], ids[2],
 					found ? dds : std::string("no puzzle picture"));
 			}
-			auto it = g_invShown.find(model);
-			if (it != g_invShown.end() && it->second == dds) {
+			auto& shown = g_invShown[model];
+			if (shown.dds == dds && (shown.painted || --shown.retry > 0)) {
 				continue;
 			}
-			if (dds.empty() || !Exists(dds)) {
-				g_invShown[model] = dds;  // (tried: not looked for again until the item shown changes)
+			const bool changed = shown.dds != dds;
+			shown.dds = dds;
+			shown.painted = false;
+			shown.retry = 60;  // (about a second)
+			if (dds.empty()) {
 				continue;
 			}
-			if (ApplyTo(model, dds, shape)) {
-				g_invShown[model] = dds;
+			if (Exists(dds)) {
+				shown.painted = ApplyTo(model, dds, shape);
+			} else if (changed) {
+				// its picture isn't written yet: the blank one, not the last puzzle's left on the shared model
+				const bool frame = std::strcmp(shape, kLidShape) != 0;
+				ApplyTo(model, frame ? "textures\\Hearthpuzzle\\picture_blank.dds" : "textures\\Hearthpuzzle\\lid_blank.dds", shape);
+				spdlog::info("Inventory preview: {} isn't there yet", dds);
 			}
 		}
 	}
