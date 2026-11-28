@@ -128,7 +128,7 @@ namespace Puzzles
 			return fmt::format("{:04}{:02}{:02}_{:02}{:02}{:02}_{:04x}", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, salt);
 		}
 
-		// (the wooden box's lid: "_lidw"; a lid made before, for the navy card box, was "_lid" and is made again)
+		// box lid pictures from earlier versions (the box is plain wood now): only ever deleted
 		std::string LidDds(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_lidw.dds"; }
 		std::string OldLidDds(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_lid.dds"; }
 		std::string FrameDds(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_frame.dds"; }
@@ -247,7 +247,7 @@ namespace Puzzles
 			return found;
 		}
 
-		// A framed puzzle's box art isn't needed any more (it's never a box again): its lid texture goes
+		// A box lid picture (from before the box was plain wood) isn't needed: it goes
 		void DeleteLidLater(std::string a_id)
 		{
 			if (a_id.empty()) {
@@ -256,9 +256,7 @@ namespace Puzzles
 			std::thread([a_id] {
 				std::this_thread::sleep_for(std::chrono::seconds(5));  // (the box it was on is gone by then)
 				std::error_code ec;
-				if (fs::remove(Art::DataPath(LidDds(a_id)), ec)) {
-					spdlog::info("Puzzle {}: framed, its box art deleted", a_id);
-				}
+				fs::remove(Art::DataPath(LidDds(a_id)), ec);
 				fs::remove(Art::DataPath(OldLidDds(a_id)), ec);
 			}).detach();
 		}
@@ -278,63 +276,18 @@ namespace Puzzles
 		}
 
 		// ------------------------------------------------------------------ textures (worker threads)
-		// The lid: the picture as box art, set in dark walnut with a brass line
-		void MakeLid(int a_slot, std::string a_id, std::string a_file)
+		// A new puzzle's picture is read once to learn its shape (portrait, landscape, square), which sets its grid
+		// and its name. (The box is plain wood: no picture goes on it.)
+		void LearnShape(int a_slot, std::string a_id, std::string a_file)
 		{
 			g_jobs.Run([a_slot, a_id, a_file] {
 				Pictures::Loaded pic;
 				std::string      err;
-				if (!Pictures::Load(a_file, 512, -1, pic, err)) {
+				if (!Pictures::Load(a_file, 64, -1, pic, err)) {
 					spdlog::error("Puzzle {}: can't read its picture {}: {}", a_slot + 1, a_file, err);
 					return;
 				}
-				// the lid is 4:3 lying: the picture as big as it fits, in the middle
-				constexpr int W = 512, H = 384;
-				std::vector<std::uint8_t> lid(static_cast<std::size_t>(W) * H * 4);
-				for (std::size_t i = 0; i < lid.size(); i += 4) {
-					lid[i] = 46, lid[i + 1] = 30, lid[i + 2] = 18, lid[i + 3] = 255;
-				}
-				const int   margin = 16;
-				const float aspect = static_cast<float>(pic.w) / pic.h;
-				int         pw = W - 2 * margin, ph = static_cast<int>(pw / aspect);
-				if (ph > H - 2 * margin) {
-					ph = H - 2 * margin;
-					pw = static_cast<int>(ph * aspect);
-				}
-				std::vector<std::uint8_t> fitted;
-				if (!Dds::FitPixels(pic.rgba.data(), pic.w, pic.h, pw, ph, fitted)) {
-					return;
-				}
-				const int x0 = (W - pw) / 2, y0 = (H - ph) / 2;
-				for (int y = 0; y < ph; ++y) {
-					std::memcpy(&lid[(static_cast<std::size_t>(y0 + y) * W + x0) * 4], &fitted[static_cast<std::size_t>(y) * pw * 4], static_cast<std::size_t>(pw) * 4);
-				}
-				// the brass line round it
-				auto put = [&](int x, int y) {
-					if (x >= 0 && y >= 0 && x < W && y < H) {
-						auto* p = &lid[(static_cast<std::size_t>(y) * W + x) * 4];
-						p[0] = 212, p[1] = 172, p[2] = 84;
-					}
-				};
-				for (int k = 0; k < 2; ++k) {
-					for (int x = x0 - 4 - k; x <= x0 + pw + 3 + k; ++x) {
-						put(x, y0 - 4 - k);
-						put(x, y0 + ph + 3 + k);
-					}
-					for (int y = y0 - 4 - k; y <= y0 + ph + 3 + k; ++y) {
-						put(x0 - 4 - k, y);
-						put(x0 + pw + 3 + k, y);
-					}
-				}
-				const auto dds = LidDds(a_id);
-				if (!Dds::ConvertPixels(lid.data(), W, H, W, H, Art::DataPath(dds), err)) {
-					spdlog::error("Puzzle {}: can't write {}: {}", a_slot + 1, dds, err);
-					return;
-				}
-				std::error_code ec;
-				fs::remove(Art::DataPath(OldLidDds(a_id)), ec);  // (the card box's lid, if it had one)
-				// the picture's shape, now it's known
-				SKSE::GetTaskInterface()->AddTask([a_slot, a_id, shape = pic.shape, dds] {
+				SKSE::GetTaskInterface()->AddTask([a_slot, a_id, shape = pic.shape] {
 					bool rename = false;
 					{
 						std::lock_guard lk(g_mtx);
@@ -352,7 +305,6 @@ namespace Puzzles
 					if (rename) {
 						NameBook(a_slot);
 					}
-					Art::Refresh(dds);
 				});
 			});
 		}
@@ -462,10 +414,11 @@ namespace Puzzles
 				return;
 			}
 			std::error_code ec;
-			if (!s.finished && (!fs::exists(Art::DataPath(LidDds(s.id)), ec) || !s.known)) {
-				MakeLid(a_slot, s.id, s.picture);
-			} else if (s.finished && (fs::exists(Art::DataPath(LidDds(s.id)), ec) || fs::exists(Art::DataPath(OldLidDds(s.id)), ec))) {
-				DeleteLidLater(s.id);  // (framed before box art was cleared away)
+			if (!s.known) {
+				LearnShape(a_slot, s.id, s.picture);
+			}
+			if (fs::exists(Art::DataPath(LidDds(s.id)), ec) || fs::exists(Art::DataPath(OldLidDds(s.id)), ec)) {
+				DeleteLidLater(s.id);  // (a box lid picture from before the box was plain wood)
 			}
 			if (s.finished && !fs::exists(Art::DataPath(FrameDds(s.id)), ec)) {
 				g_jobs.Run([s] {
@@ -630,7 +583,7 @@ namespace Puzzles
 				}
 			}
 			NameBook(slot);
-			MakeLid(slot, s.id, s.picture);
+			LearnShape(slot, s.id, s.picture);
 			spdlog::info("New puzzle {}: \"{}\" ({}, {}), in {:08X}", slot + 1, s.title, Config::SizeName(size), s.picture, a_where);
 			return slot;
 		}
@@ -1086,8 +1039,11 @@ namespace Puzzles
 			if (!s.used || s.id.empty()) {
 				return false;
 			}
-			a_dds = s.finished ? FrameDds(s.id) : LidDds(s.id);
-			a_shape = s.finished ? "HPPicture" : Art::kLidShape;  // (FrameItem.nif's picture; BoxItem.nif's lid)
+			if (!s.finished) {
+				return false;  // (a plain wooden box: no picture)
+			}
+			a_dds = FrameDds(s.id);
+			a_shape = "HPPicture";  // (FrameItem.nif's picture)
 			return true;
 		});
 		std::error_code ec;
@@ -1127,9 +1083,7 @@ namespace Puzzles
 			if (!Get(slot, v)) {
 				continue;
 			}
-			if (ref->GetBaseObject() == g_box) {
-				Art::Show(id, v.lidDds, Art::kLidShape);
-			} else {
+			if (ref->GetBaseObject() != g_box) {  // (the box is plain wood)
 				Art::Show(id, v.frameDds, Art::kPictureShape);
 			}
 		}
@@ -1192,7 +1146,6 @@ namespace Puzzles
 		a_out.finished = s.finished;
 		a_out.bare = s.bare;
 		a_out.defaultStyle = s.defaultStyle;
-		a_out.lidDds = LidDds(s.id);
 		a_out.frameDds = FrameDds(s.id);
 		return true;
 	}
@@ -1258,7 +1211,6 @@ namespace Puzzles
 		Take(RE::PlayerCharacter::GetSingleton(), g_books[a_slot]);
 		View v;
 		if (Get(a_slot, v)) {
-			Art::Show(a_ref->GetFormID(), v.lidDds, Art::kLidShape);
 			Art::Notify(fmt::format("\"{}\" set down - open the box to play", v.title));
 		}
 	}

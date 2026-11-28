@@ -7,7 +7,7 @@
 // game rebuilds the 3D (cell loads, moves). Main thread unless it says otherwise.
 namespace Art
 {
-	inline constexpr const char* kLidShape = "HPLid";
+	inline constexpr const char* kLidShape = "HPLid";  // (no longer on the box: it's plain wood)
 	inline constexpr const char* kPictureShape = "SGPicture";  // (Hearthframe's frames)
 
 	std::string           ToUtf8(const std::filesystem::path& a_path);

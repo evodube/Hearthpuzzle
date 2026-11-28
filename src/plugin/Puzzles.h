@@ -24,7 +24,7 @@ namespace Puzzles
 		bool                      finished = false;
 		bool                      bare = false;      // hung with no frame
 		int                       defaultStyle = -1; // the frame it was finished in
-		std::string               lidDds, frameDds;
+		std::string               frameDds;
 		int Pieces() const;
 	};
 

@@ -354,7 +354,7 @@ namespace Place
 					a_pl.bare = true;
 				}
 			}
-			a_pl.dds = a_pl.mode == Mode::Box ? v.lidDds : v.frameDds;
+			a_pl.dds = a_pl.mode == Mode::Box ? std::string{} : v.frameDds;  // (the box is plain wood)
 			std::error_code ec;
 			if (!std::filesystem::exists(Art::DataPath(a_pl.dds), ec)) {
 				a_pl.dds.clear();  // (not made yet: the mesh's own picture)

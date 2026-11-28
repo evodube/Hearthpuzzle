@@ -4,7 +4,7 @@
 """Builds the meshes and textures (Python 3 + Pillow):
 
   Data/meshes/Hearthpuzzle/Box.nif            the puzzle box set down in the world (activator, static collision);
-                                              its lid ("HPLid") shows the box's own picture, put on by the DLL
+                                              a plain wooden box (no picture on it)
   Data/meshes/Hearthpuzzle/BoxItem.nif        the same box as an item (falls and rolls: clutter collision)
   Data/meshes/Hearthpuzzle/FrameItem.nif      a framed puzzle as an item in your pack (on a wall it hangs in one of
                                               Hearthframe's frames: see tools/frames.py)
@@ -200,7 +200,6 @@ def textures():
     os.makedirs(TEXTURES, exist_ok=True)
     flat_normal(os.path.join(TEXTURES, "flat_n.dds"))
     art = box_art(512, 384)
-    dds(os.path.join(TEXTURES, "lid_blank.dds"), art)
     dds(os.path.join(TEXTURES, "picture_blank.dds"), seams(painted_scene(512, 384, 7), 8, 6, 3))
     dds(os.path.join(TEXTURES, "card.dds"), card(256, 256))
     dds(os.path.join(TEXTURES, "wood.dds"), wood(512, 128))
@@ -230,7 +229,7 @@ def cuboid(m, x0, x1, y0, y1, z0, z1, uscale=None, skip=()):
 
 def box_meshes():
     """The wooden box (the game's furniture wood), bottom at z = 0, centred, its front (where you stand to look at it)
-    toward -Y. Its picture is set into the lid inside a raised rim."""
+    toward -Y. A plain wooden box: its lid is the top inside a raised rim (no picture)."""
     hx, hy = BOX_W / 2, BOX_D / 2
     body = nw.Mesh("HPBox", GAME_WOOD, GAME_WOOD_N)
     body.spec_strength, body.glossiness = 0.3, 28.0
@@ -242,13 +241,7 @@ def box_meshes():
     cuboid(rim, -hx, hx, hy - r, hy, z0, z1, uscale=WOOD_TILE, skip=("-z",))             # back
     cuboid(rim, -hx, -hx + r, -hy + r, hy - r, z0, z1, uscale=WOOD_TILE, skip=("-z", "-y", "+y"))  # sides
     cuboid(rim, hx - r, hx, -hy + r, hy - r, z0, z1, uscale=WOOD_TILE, skip=("-z", "-y", "+y"))
-    # the lid's picture, set in a hair above the top: seen from the front, its top edge is the far side
-    lid = nw.Mesh("HPLid", TEX + "lid_blank.dds", FLAT_N)
-    lid.spec_strength, lid.glossiness = 0.35, 30.0
-    z = BOX_H + 0.03
-    ix, iy = hx - r, hy - r
-    lid.quad((-ix, -iy, z), (ix, -iy, z), (ix, iy, z), (-ix, iy, z))
-    return [body, rim, lid]
+    return [body, rim]
 
 
 def frame_meshes(portrait):
