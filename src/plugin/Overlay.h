@@ -25,5 +25,9 @@ namespace Overlay
 
 	bool InstallInputSink();
 	void OnPresent(IDXGISwapChain* a_swapChain);
+	// The table's menu, in the game's UI pass (its PostDisplay): the table drawn there, as the game's menus are
+	void OnMenuDisplay();
+	bool UsingPad();                       // the controller was the last thing touched: its buttons in the prompts
+	void RightStick(float& a_x, float& a_y);  // -1..1
 	int  SehFilter(EXCEPTION_POINTERS* a_info, const char* a_where);
 }

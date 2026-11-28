@@ -25,7 +25,7 @@ namespace Table
 	namespace
 	{
 		constexpr const char* kMenuName = "HearthpuzzleTable";
-		constexpr int kEsc = 0x01, kR = 0x13, kB = 0x30, kT = 0x14, kSpace = 0x39, kE = 0x12, kF = 0x21, kL = 0x26, kEnter = 0x1C, kLeft = 0xCB, kRight = 0xCD, kD = 0x20, k1 = 0x02,
+		constexpr int kEsc = 0x01, kR = 0x13, kB = 0x30, kT = 0x14, kSpace = 0x39, kE = 0x12, kF = 0x21, kL = 0x26, kEnter = 0x1C, kLeft = 0xCB, kRight = 0xCD, kD = 0x20, k1 = 0x02, kUp = 0xC8, kDown = 0xD0,
 		              kMinus = 0x0C, kEquals = 0x0D, kNumMinus = 0x4A, kNumPlus = 0x4E;
 
 		enum class Mode
@@ -99,6 +99,7 @@ namespace Table
 		bool  g_lid = true;     // the box's picture in a corner
 		int   g_size = 1;         // the puzzle's size (0 Small .. 3 Extra Large)
 		bool  g_sizeOpen = false; // the difficulty chooser is up
+		int   g_sizeFocus = 1;    // (its choice on the D-pad)
 		bool  g_complete = false;
 		float g_completeT = 0.0f;
 		float g_time = 0.0f;
@@ -149,11 +150,58 @@ namespace Table
 		}
 
 		// ------------------------------------------------------------------ the menu: pauses the game, blurs it
-		bool g_blurred = false, g_hidHud = false;
+		bool g_blurred = false;
+		bool g_menuDisplayOff = false;  // (the UI pass drawing failed once: Present draws the table)
+
+		// The HUD (and any other menu up) out of sight while the table's open: each one's movie hidden, not the game's
+		// whole UI (ShowMenus), so the UI pass still runs and the table is drawn in it (Overlay::OnMenuDisplay)
+		std::vector<RE::GPtr<RE::GFxMovieView>> g_hiddenMovies;  // (main thread)
+
+		void HideOtherMenus(RE::IMenu* a_self)
+		{
+			auto* ui = RE::UI::GetSingleton();
+			if (!ui) {
+				return;
+			}
+			for (auto& m : ui->menuStack) {
+				if (!m || m.get() == a_self || !m->uiMovie || !m->uiMovie->GetVisible()) {
+					continue;
+				}
+				m->uiMovie->SetVisible(false);
+				g_hiddenMovies.push_back(m->uiMovie);
+			}
+		}
+
+		void ShowOtherMenus()
+		{
+			for (auto& mv : g_hiddenMovies) {
+				if (mv) {
+					mv->SetVisible(true);
+				}
+			}
+			g_hiddenMovies.clear();
+		}
+
+		void SafeMenuDisplay()
+		{
+			__try {
+				Overlay::OnMenuDisplay();
+			} __except (Overlay::SehFilter(GetExceptionInformation(), "Table menu display")) {
+				g_menuDisplayOff = true;  // (Present draws it from now on)
+			}
+		}
 
 		class TableMenu : public RE::IMenu
 		{
 		public:
+			// the game's UI pass: the table's drawn here, as the game's menus are
+			void PostDisplay() override
+			{
+				if (!g_menuDisplayOff) {
+					SafeMenuDisplay();
+				}
+			}
+
 			static RE::IMenu* Create()
 			{
 				using Flag = RE::UI_MENU_FLAGS;
@@ -173,19 +221,11 @@ namespace Table
 							blur->IncrementBlurCount();
 						}
 					}
-					if (auto* ui = RE::UI::GetSingleton(); ui && ui->IsShowingMenus()) {
-						ui->ShowMenus(false);  // the HUD steps aside
-						g_hidHud = true;
-					}
+					HideOtherMenus(this);  // the HUD steps aside
 					break;
 				case RE::UI_MESSAGE_TYPE::kHide:
 				case RE::UI_MESSAGE_TYPE::kForceHide:
-					if (g_hidHud) {
-						g_hidHud = false;
-						if (auto* ui = RE::UI::GetSingleton()) {
-							ui->ShowMenus(true);
-						}
-					}
+					ShowOtherMenus();
 					if (g_blurred) {
 						g_blurred = false;
 						if (auto* blur = RE::UIBlurManager::GetSingleton()) {
@@ -673,9 +713,34 @@ namespace Table
 			const char* key = nullptr;
 			bool        danger = false;
 			bool        enabled = true;
+			bool        focus = false;  // (picked with the D-pad: drawn as if pointed at)
 		};
+
+		// A key cap's text: the keyboard's key, or the controller's button for it when that's what's in use (the same
+		// mapping as Overlay's: nullptr = no button for it, only the pointer)
+		const char* ShownKey(const char* a_k)
+		{
+			if (!a_k || !Overlay::UsingPad()) {
+				return a_k;
+			}
+			static constexpr std::pair<std::string_view, const char*> kPad[] = {
+				{ "ENTER", "START" }, { "ESC", "B" }, { "SPACE", "Y" }, { "E", "BACK" }, { "F", "UP" }, { "T", "DOWN" },
+				{ "R", "RIGHT" }, { "B", "RS" }, { "D", "LS" }, { "+", "UP" }, { "-", "DOWN" }, { "LEFT", "LEFT" }, { "RIGHT", "RIGHT" },
+				{ "UP", "UP" }, { "DOWN", "DOWN" },
+			};
+			for (const auto& [k, pad] : kPad) {
+				if (k == a_k) {
+					return pad;
+				}
+			}
+			return nullptr;
+		}
 		constexpr float kTrack = 0.2f;
-		float BtnTextW(const Btn& a_b) { return MeasureC(F.menu, Upper(a_b.label), kTrack) + (a_b.key ? KeyCapW(a_b.key) + S(9) : 0.0f); }
+		float BtnTextW(const Btn& a_b)
+		{
+			const char* key = ShownKey(a_b.key);
+			return MeasureC(F.menu, Upper(a_b.label), kTrack) + (key ? KeyCapW(key) + S(9) : 0.0f);
+		}
 		float BtnW(const Btn& a_b) { return BtnTextW(a_b) + S(44); }
 		float BtnH() { return F.menu->FontSize + S(12); }
 		bool  MenuButton(const char* a_id, const Btn& a_b, float a_cx, float a_y)
@@ -685,11 +750,13 @@ namespace Table
 			const float w = BtnW(a_b), h = BtnH();
 			bool        hov = false;
 			const bool  r = Clicked(a_id, ImVec2(a_cx - w * 0.5f, a_y), ImVec2(a_cx + w * 0.5f, a_y + h), &hov, a_b.enabled);
+			hov = hov || (a_b.focus && a_b.enabled);
+			const char* key = ShownKey(a_b.key);
 			const ImU32 col = !a_b.enabled ? kDimC : hov ? (a_b.danger ? IM_COL32(244, 185, 169, 255) : IM_COL32(255, 255, 255, 255)) : kGrey;
 			float       x = a_cx - BtnTextW(a_b) * 0.5f;
-			if (a_b.key) {
-				KeyCap(dl, ImVec2(x, a_y + h * 0.5f), a_b.key, a_b.enabled ? (hov ? kWhite : kGrey) : kDimC);
-				x += KeyCapW(a_b.key) + S(9);
+			if (key) {
+				KeyCap(dl, ImVec2(x, a_y + h * 0.5f), key, a_b.enabled ? (hov ? kWhite : kGrey) : kDimC);
+				x += KeyCapW(key) + S(9);
 			}
 			if (hov) {
 				const ImU32 lc = a_b.danger ? IM_COL32(208, 106, 82, 255) : kWhite;
@@ -737,8 +804,9 @@ namespace Table
 		}
 
 		// What the mouse does, along the bottom: the mouse with the button lit, then the words, a few to a line
-		void HintLine(ImDrawList* a_dl, float W, float a_y, const std::vector<std::pair<int, std::string>>& a_items)
+		void HintLine(ImDrawList* a_dl, float W, float a_y, std::vector<std::pair<int, std::string>> a_items)
 		{
+			std::erase_if(a_items, [](const auto& a_i) { return a_i.second.empty(); });  // (an entry that doesn't apply)
 			const float iw = S(15), gap = S(9), sep = S(34);
 			float       total = 0.0f;
 			for (const auto& [icon, s] : a_items) {
@@ -1094,7 +1162,10 @@ namespace Table
 			if (g_complete) {
 				HintLine(a_dl, W, H - S(42), { { -1, fmt::format("Framing it in {}: it'll be in your pack, ready to hang", TableFrameName()) } });
 			} else {
-				if (g_3d) {
+				if (Overlay::UsingPad()) {
+					HintLine(a_dl, W, H - S(42), { { -1, "A: drag pieces together" }, { -1, g_3d ? "Right stick: turn the table" : "Right stick: move the table" },
+						{ -1, g_3d ? "LT + right stick: slide it" : "" }, { -1, "LB / RB: zoom" }, { -1, g_3d ? "D-pad down: look straight down" : "" } });
+				} else if (g_3d) {
 					HintLine(a_dl, W, H - S(42), { { 0, "Drag pieces together" }, { 1, "Turn the table" }, { 1, "Shift: slide it" }, { 2, "Zoom" }, { -1, "T: look straight down" } });
 				} else {
 					HintLine(a_dl, W, H - S(42), { { 0, "Drag pieces together" }, { 1, "Move the table" }, { 2, "Zoom" } });
@@ -1120,10 +1191,16 @@ namespace Table
 			case 2: FitView(); break;
 			case 3: NextTableFrame(1); break;
 			case 4: NextBackground(); break;
-			case 5: g_sizeOpen = true; break;
+			case 5: OpenSizes(); break;
 			case 6: PackUp(); break;
 			default: RequestClose(); break;
 			}
+		}
+
+		void OpenSizes()
+		{
+			g_sizeOpen = true;
+			g_sizeFocus = g_size == 0 ? 1 : 0;  // (the first one it isn't)
 		}
 
 		// Difficulty: cut again into another size's pieces, right here. Anything joined comes apart (it starts over)
@@ -1173,11 +1250,15 @@ namespace Table
 				const bool now = k == g_size;
 				Btn        btn{ fmt::format("{} - {} pieces{}", Config::SizeName(k), Config::Get().pieces[k], now ? " (now)" : ""), kKeys[k] };
 				btn.enabled = !now;
+				btn.focus = Overlay::UsingPad() && k == g_sizeFocus;
 				if (MenuButton("##sz", btn, W * 0.5f, y)) {
 					Recut(k);
 				}
 				ImGui::PopID();
 				y += BtnH() + S(8);
+			}
+			if (Overlay::UsingPad()) {
+				TextC(dl, F.tiny, W * 0.5f, b.y - S(84), kGrey, Upper("D-pad up / down, then Start"), 0.3f, 0.8f);
 			}
 			if (MenuButton("##keep", { "Keep it as it is", "ESC" }, W * 0.5f, b.y - S(56))) {
 				g_sizeOpen = false;
@@ -1212,12 +1293,42 @@ namespace Table
 			ImGui::End();
 		}
 
+		// A controller's right stick: turns and tips the table (with LT held, slides it); flat, moves it
+		void PadCamera()
+		{
+			float rx = 0.0f, ry = 0.0f;
+			Overlay::RightStick(rx, ry);
+			const float m = std::sqrt(rx * rx + ry * ry);
+			if (m <= 0.15f || g_sizeOpen) {
+				return;
+			}
+			const auto& io = ImGui::GetIO();
+			const float g = (m - 0.15f) / 0.85f, ux = rx / m * g * g, uy = ry / m * g * g, dt = io.DeltaTime;
+			if (g_3d) {
+				if (io.MouseDown[ImGuiMouseButton_Right]) {
+					// as the mouse slides it: pushing the stick moves the view that way
+					const float k = g_cam.dist * 1.1f * dt, sn = std::sin(g_cam.yaw), cs = std::cos(g_cam.yaw);
+					const float dx = -ux, dy = uy;
+					g_cam.tx = g_camGoal.tx -= (dx * cs - dy * sn) * k;
+					g_cam.tz = g_camGoal.tz -= (dx * sn + dy * cs) * k;
+				} else {
+					g_cam.yaw = g_camGoal.yaw -= ux * 2.2f * dt;
+					g_cam.pitch = g_camGoal.pitch = std::clamp(g_camGoal.pitch - uy * 1.4f * dt, 0.42f, 1.55f);
+				}
+			} else {
+				const float k = 900.0f * (io.DisplaySize.y / 1080.0f) * dt / g_zoom;
+				g_cx += ux * k;
+				g_cy -= uy * k;
+			}
+		}
+
 		void PlayInput()
 		{
 			auto&      io = ImGui::GetIO();
 			const bool overUi = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) || ImGui::IsAnyItemHovered() || ImGui::IsAnyItemActive();
 			const auto mouse = ToBoard(io.MousePos);
 			g_mouseT = mouse;
+			PadCamera();
 			if (g_3d) {
 				// the wheel: closer or further; the right button turns and tips the table, with Shift (or the middle
 				// button) slides it
@@ -1651,7 +1762,11 @@ namespace Table
 			}
 			ImGui::End();
 			if (b.y + S(60) < H) {
-				HintLine(bg, W, b.y + S(22), { { 0, "Choose a frame" }, { 2, "Scroll the frames" } });
+				if (Overlay::UsingPad()) {
+					HintLine(bg, W, b.y + S(22), { { -1, "D-pad left / right: the frame" }, { -1, "A: choose the one pointed at" }, { -1, "LB / RB: scroll" } });
+				} else {
+					HintLine(bg, W, b.y + S(22), { { 0, "Choose a frame" }, { 2, "Scroll the frames" } });
+				}
 			}
 			if (hit == 0) {
 				Hang();
@@ -1798,7 +1913,11 @@ namespace Table
 			case kCloseMenu: RequestClose(); break;
 			default: break;
 			}
-			HintLine(bg, W, H - S(42), { { 0, "Choose a frame: it changes on the wall" }, { 2, "Scroll the frames" } });
+			if (Overlay::UsingPad()) {
+				HintLine(bg, W, H - S(42), { { -1, "D-pad left / right: the frame (it changes on the wall)" }, { -1, "D-pad up / down: its size" }, { -1, "LB / RB: scroll" } });
+			} else {
+				HintLine(bg, W, H - S(42), { { 0, "Choose a frame: it changes on the wall" }, { 2, "Scroll the frames" } });
+			}
 		}
 	}
 
@@ -1876,6 +1995,12 @@ namespace Table
 	}
 
 	// Placing: smoke along the bottom, what's being placed, where it stands, and the keys, as the game's prompts
+	bool RightStickIsCamera()
+	{
+		std::lock_guard lk(g_mtx);
+		return g_open && g_mode == Mode::Puzzle && g_ready && !g_sizeOpen && !g_complete;
+	}
+
 	void DrawPlaceHint()
 	{
 		Place::Hint h;
@@ -1908,7 +2033,18 @@ namespace Table
 		};
 		std::vector<Prompt> ps;
 		const int           r = Config::Get().resizeWith;
-		if (h.frame) {
+		if (Overlay::UsingPad()) {
+			if (h.frame) {
+				ps.push_back({ -1, { "RT" }, "Hang it" });
+				ps.push_back({ -1, { "LB", "RB" }, "Size" });
+				ps.push_back({ -1, { "LEFT", "RIGHT" }, "Frame" });
+				ps.push_back({ -1, { "UP", "DOWN" }, "Off the wall" });
+			} else {
+				ps.push_back({ -1, { "RT" }, "Put it here" });
+				ps.push_back({ -1, { "LB", "RB" }, "Turn" });
+			}
+			ps.push_back({ -1, { "B" }, "Cancel" });
+		} else if (h.frame) {
 			ps.push_back({ 0, {}, "Hang it" });
 			ps.push_back({ r == 1 ? -1 : 2, r == 2 ? std::vector<const char*>{} : std::vector<const char*>{ "LEFT", "RIGHT" }, "Size" });
 			ps.push_back({ r == 1 ? -1 : 2, r == 2 ? std::vector<const char*>{ "SHIFT" } : std::vector<const char*>{ "SHIFT", "LEFT", "RIGHT" }, "Frame" });
@@ -1917,7 +2053,9 @@ namespace Table
 			ps.push_back({ 0, {}, "Put it here" });
 			ps.push_back({ 2, { "LEFT", "RIGHT" }, "Turn" });
 		}
-		ps.push_back({ 1, { "ESC" }, "Cancel" });
+		if (!Overlay::UsingPad()) {
+			ps.push_back({ 1, { "ESC" }, "Cancel" });
+		}
 		const float iw = S(15), g = S(6), sep = S(34);
 		auto        width = [&](const Prompt& p) {
             float w = p.mouse >= 0 ? iw + g : 0.0f;
@@ -2006,6 +2144,15 @@ namespace Table
 					g_sizeOpen = false;
 				} else if (k >= k1 && k < k1 + 4) {
 					Recut(k - k1);
+				} else if (k == kUp || k == kDown) {
+					for (int step = 0; step < 4; ++step) {  // (past the size it is now)
+						g_sizeFocus = (g_sizeFocus + (k == kDown ? 1 : 3)) % 4;
+						if (g_sizeFocus != g_size) {
+							break;
+						}
+					}
+				} else if (k == kEnter && g_sizeFocus != g_size) {
+					Recut(g_sizeFocus);
 				}
 			} else if (k == kEsc) {  // (Esc only: Tab is the game's, and too easy to hit)
 				RequestClose();
@@ -2027,7 +2174,13 @@ namespace Table
 				} else if (k == kB) {
 					NextBackground();
 				} else if (k == kD) {
-					g_sizeOpen = true;
+					OpenSizes();
+				} else if (k == kLeft || k == kRight) {
+					NextTableFrame(k == kLeft ? -1 : 1);
+				} else if (k == kUp) {
+					FitView();
+				} else if (k == kDown && g_3d) {
+					ToggleTopDown();
 				} else if (k == kT && g_3d) {
 					ToggleTopDown();
 				}
@@ -2040,9 +2193,9 @@ namespace Table
 			} else if (g_mode == Mode::Frame && g_ready) {
 				if (k == kLeft || k == kRight) {
 					StepFrame(k == kLeft ? -1 : 1);
-				} else if (k == kMinus || k == kNumMinus) {
+				} else if (k == kMinus || k == kNumMinus || k == kDown) {
 					Resize(-0.1f);
-				} else if (k == kEquals || k == kNumPlus) {
+				} else if (k == kEquals || k == kNumPlus || k == kUp) {
 					Resize(0.1f);
 				}
 			}

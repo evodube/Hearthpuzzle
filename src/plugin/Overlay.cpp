@@ -43,9 +43,14 @@ namespace Overlay
 		std::atomic<bool>  g_open{ false };
 		std::atomic<bool>  g_inputDisabled{ false };
 		std::atomic<bool>  g_shift{ false };
-		// a controller: the left stick moves the pointer (the right one finely), A is the left button, X the right
+		// a controller: the left stick moves the pointer (the right one turns the table, or finely moves the pointer
+		// where there's no table), A is the left button, X / LT the right
 		std::atomic<float> g_stickL[2]{}, g_stickR[2]{};
 		std::atomic<bool>  g_padHeld{ false };
+		std::atomic<bool>  g_usingPad{ false };  // the last thing touched was the controller (the prompts show its buttons)
+		// the table drawn in the game's own UI pass this frame (its menu's PostDisplay): Present leaves it be
+		std::atomic<bool>  g_drewInMenu{ false };
+		std::atomic<std::uint64_t> g_menuDraws{ 0 };
 		std::atomic<float> g_mx{ 0.0f }, g_my{ 0.0f };
 		std::atomic<float> g_screenW{ 1920.0f }, g_screenH{ 1080.0f };
 		std::atomic<bool>  g_center{ true };
@@ -376,6 +381,21 @@ namespace Overlay
 				return;
 			}
 			for (auto* e = *a_event; e; e = e->next) {
+				// the controller or the mouse and keys: whichever was touched last (the prompts show its buttons)
+				if (e->GetEventType() == RE::INPUT_EVENT_TYPE::kMouseMove) {
+					if (auto* mm = static_cast<RE::MouseMoveEvent*>(e); std::abs(mm->mouseInputX) + std::abs(mm->mouseInputY) > 2) {
+						g_usingPad = false;
+					}
+				}
+				if (e->GetDevice() == RE::INPUT_DEVICE::kGamepad) {
+					if (e->GetEventType() != RE::INPUT_EVENT_TYPE::kThumbstick) {
+						g_usingPad = true;
+					} else if (auto* ts = static_cast<RE::ThumbstickEvent*>(e); std::abs(ts->xValue) > 0.3f || std::abs(ts->yValue) > 0.3f) {
+						g_usingPad = true;
+					}
+				} else if (e->GetEventType() == RE::INPUT_EVENT_TYPE::kButton) {
+					g_usingPad = false;
+				}
 				if (auto* b = e->AsButtonEvent(); b && e->GetDevice() == RE::INPUT_DEVICE::kKeyboard && (b->GetIDCode() == kLShift || b->GetIDCode() == kRShift)) {
 					g_shift = b->IsPressed();
 				}
@@ -450,13 +470,28 @@ namespace Overlay
 							Push({ InputMsg::Kind::Wheel, 0.0f, code == Pad::kRightShoulder ? 1.0f : -1.0f });
 						}
 					} else if (down) {
+						// the table's keys on the pad (Table.cpp: the same scan codes as the keyboard's)
 						int key = 0;
-						if (code == Pad::kB || code == Pad::kStart) {
+						if (code == Pad::kB) {
 							key = kEsc;
+						} else if (code == Pad::kStart) {
+							key = 0x1C;  // Enter: frame it, hang it
 						} else if (code == Pad::kY) {
 							key = 0x39;  // Space: the picture
 						} else if (code == Pad::kBack) {
 							key = 0x12;  // E: the edges
+						} else if (code == Pad::kUp) {
+							key = 0xC8;  // Up: reset the view (a frame menu: larger)
+						} else if (code == Pad::kDown) {
+							key = 0xD0;  // Down: straight down (a frame menu: smaller)
+						} else if (code == Pad::kLeft) {
+							key = 0xCB;  // Left, Right: the frame
+						} else if (code == Pad::kRight) {
+							key = 0xCD;
+						} else if (code == Pad::kLeftThumb) {
+							key = 0x20;  // D: the difficulty
+						} else if (code == Pad::kRightThumb) {
+							key = 0x30;  // B: the cloth under it
 						}
 						if (key) {
 							std::lock_guard lk(g_inputMtx);
@@ -761,6 +796,135 @@ namespace Overlay
 		return true;
 	}
 
+	namespace
+	{
+		bool EnsureImGui()
+		{
+			if (!g_imguiReady && !g_imguiFailed) {
+				if (!InitImGui() || !ImGui_ImplDX11_CreateDeviceObjects()) {
+					g_imguiFailed = true;
+					spdlog::error("ImGui failed to initialise");
+					return false;
+				}
+				g_imguiReady = true;
+			}
+			return !g_imguiFailed;
+		}
+
+		// One frame of the table (or the hint while placing), drawn into the render target bound now, a_w x a_h
+		void DrawFrame(float a_w, float a_h)
+		{
+			g_screenW = a_w;
+			g_screenH = a_h;
+			auto& io = ImGui::GetIO();
+			io.DisplaySize = ImVec2(a_w, a_h);
+			const auto  now = std::chrono::steady_clock::now();
+			const float dt = g_lastFrame.time_since_epoch().count() ? std::chrono::duration<float>(now - g_lastFrame).count() : 1.0f / 60.0f;
+			g_lastFrame = now;
+			io.DeltaTime = std::clamp(dt, 1.0f / 1000.0f, 0.5f);
+			if (g_open && g_center.exchange(false)) {
+				g_mx = io.DisplaySize.x * 0.5f;
+				g_my = io.DisplaySize.y * 0.5f;
+				io.AddMousePosEvent(g_mx.load(), g_my.load());
+			}
+			// the sticks move the pointer: faster the further they're pushed (the right one turns the table instead,
+			// when there's one to turn)
+			if (g_open) {
+				const float k = 1500.0f * (io.DisplaySize.y / 1080.0f) * Config::Get().mouseSpeed * io.DeltaTime;
+				const bool  camera = Table::RightStickIsCamera();
+				float       dx = 0.0f, dy = 0.0f;
+				for (auto* st : { &g_stickL, &g_stickR }) {
+					if (st == &g_stickR && camera) {
+						continue;
+					}
+					const float x = (*st)[0], y = (*st)[1], m = std::sqrt(x * x + y * y);
+					if (m > 0.15f) {
+						const float g = (m - 0.15f) / 0.85f * (st == &g_stickL ? 1.0f : 0.3f);
+						dx += x / m * g * g * k * 1.4f;
+						dy -= y / m * g * g * k * 1.4f;
+					}
+				}
+				if (dx != 0.0f || dy != 0.0f) {
+					g_mx = std::clamp(g_mx.load() + dx, 0.0f, io.DisplaySize.x - 1.0f);
+					g_my = std::clamp(g_my.load() + dy, 0.0f, io.DisplaySize.y - 1.0f);
+					Push({ InputMsg::Kind::MouseMove, g_mx.load(), g_my.load() });
+				}
+			}
+			DrainInput();
+			io.MouseDrawCursor = g_open.load();
+
+			ImGui_ImplDX11_NewFrame();
+			ImGui::NewFrame();
+			if (g_open) {
+				Table::DrawUi();
+			} else {
+				DrawHint();
+			}
+			ImGui::Render();
+			ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+		}
+
+		// a render target's size
+		bool TargetSize(ID3D11RenderTargetView* a_rtv, float& a_w, float& a_h)
+		{
+			ID3D11Resource* res = nullptr;
+			a_rtv->GetResource(&res);
+			if (!res) {
+				return false;
+			}
+			ID3D11Texture2D* tex = nullptr;
+			const bool       ok = SUCCEEDED(res->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&tex))) && tex;
+			res->Release();
+			if (!ok) {
+				return false;
+			}
+			D3D11_TEXTURE2D_DESC td{};
+			tex->GetDesc(&td);
+			tex->Release();
+			a_w = static_cast<float>(td.Width);
+			a_h = static_cast<float>(td.Height);
+			return td.Width > 0 && td.Height > 0;
+		}
+	}
+
+	// The table drawn where the game draws its own menus (its menu's PostDisplay, in the UI pass). Post-processing
+	// (ENB, Community Shaders), upscalers and frame generation all leave the game's menus out of what they do to the
+	// picture, and so this too; and it doesn't depend on which swap chain gets presented. Present draws it only if
+	// this hasn't (no device yet, nothing bound, or the game didn't ask).
+	void OnMenuDisplay()
+	{
+		if (!g_open || !g_dev || !g_ctx || g_shotFrames.load() > 0 || !EnsureImGui()) {
+			return;
+		}
+		ID3D11RenderTargetView* rtv = nullptr;
+		ID3D11DepthStencilView* dsv = nullptr;
+		g_ctx->OMGetRenderTargets(1, &rtv, &dsv);
+		float w = 0.0f, h = 0.0f;
+		if (rtv && TargetSize(rtv, w, h) && w >= 640.0f && h >= 360.0f) {
+			g_ctx->OMSetRenderTargets(1, &rtv, nullptr);  // (no depth: the UI's)
+			DrawFrame(w, h);
+			g_ctx->OMSetRenderTargets(1, &rtv, dsv);
+			g_drewInMenu = true;
+			if (g_menuDraws.fetch_add(1) == 0) {
+				spdlog::info("The table is drawn in the game's UI pass ({}x{})", w, h);
+			}
+		}
+		if (rtv) {
+			rtv->Release();
+		}
+		if (dsv) {
+			dsv->Release();
+		}
+	}
+
+	bool UsingPad() { return g_usingPad.load(); }
+
+	void RightStick(float& a_x, float& a_y)
+	{
+		a_x = g_stickR[0];
+		a_y = g_stickR[1];
+	}
+
 	void OnPresent(IDXGISwapChain* sc)
 	{
 		if (!g_sc) {
@@ -789,20 +953,22 @@ namespace Overlay
 			}
 			return;
 		}
+		if (g_drewInMenu.exchange(false) && g_open) {
+			return;  // (drawn in the UI pass this frame)
+		}
 		const bool hud = !g_open && Place::IsPlacing();
 		if (!g_open && !hud) {
 			return;
 		}
-		if (!g_imguiReady && !g_imguiFailed) {
-			if (!InitImGui() || !ImGui_ImplDX11_CreateDeviceObjects()) {
-				g_imguiFailed = true;
-				spdlog::error("ImGui failed to initialise");
-				return;
-			}
-			g_imguiReady = true;
-		}
-		if (g_imguiFailed) {
+		if (!EnsureImGui()) {
 			return;
+		}
+		if (g_open && g_menuDraws.load() > 0) {
+			static bool s_said = false;
+			if (!s_said) {
+				s_said = true;
+				spdlog::info("A frame without the UI pass drawing the table: drawn at Present instead");
+			}
 		}
 
 		ID3D11Texture2D* back = nullptr;
@@ -811,50 +977,6 @@ namespace Overlay
 		}
 		D3D11_TEXTURE2D_DESC bd{};
 		back->GetDesc(&bd);
-		g_screenW = static_cast<float>(bd.Width);
-		g_screenH = static_cast<float>(bd.Height);
-
-		auto& io = ImGui::GetIO();
-		io.DisplaySize = ImVec2(static_cast<float>(bd.Width), static_cast<float>(bd.Height));
-		const auto  now = std::chrono::steady_clock::now();
-		const float dt = g_lastFrame.time_since_epoch().count() ? std::chrono::duration<float>(now - g_lastFrame).count() : 1.0f / 60.0f;
-		g_lastFrame = now;
-		io.DeltaTime = std::clamp(dt, 1.0f / 1000.0f, 0.5f);
-		if (g_open && g_center.exchange(false)) {
-			g_mx = io.DisplaySize.x * 0.5f;
-			g_my = io.DisplaySize.y * 0.5f;
-			io.AddMousePosEvent(g_mx.load(), g_my.load());
-		}
-		// the sticks move the pointer: faster the further they're pushed
-		if (g_open) {
-			const float k = 1500.0f * (io.DisplaySize.y / 1080.0f) * Config::Get().mouseSpeed * io.DeltaTime;
-			float       dx = 0.0f, dy = 0.0f;
-			for (auto* st : { &g_stickL, &g_stickR }) {
-				const float x = (*st)[0], y = (*st)[1], m = std::sqrt(x * x + y * y);
-				if (m > 0.15f) {
-					const float g = (m - 0.15f) / 0.85f * (st == &g_stickL ? 1.0f : 0.3f);
-					dx += x / m * g * g * k * 1.4f;
-					dy -= y / m * g * g * k * 1.4f;
-				}
-			}
-			if (dx != 0.0f || dy != 0.0f) {
-				g_mx = std::clamp(g_mx.load() + dx, 0.0f, io.DisplaySize.x - 1.0f);
-				g_my = std::clamp(g_my.load() + dy, 0.0f, io.DisplaySize.y - 1.0f);
-				Push({ InputMsg::Kind::MouseMove, g_mx.load(), g_my.load() });
-			}
-		}
-		DrainInput();
-		io.MouseDrawCursor = g_open.load();
-
-		ImGui_ImplDX11_NewFrame();
-		ImGui::NewFrame();
-		if (g_open) {
-			Table::DrawUi();
-		} else {
-			DrawHint();
-		}
-		ImGui::Render();
-
 		ID3D11RenderTargetView*       rtv = nullptr;
 		D3D11_RENDER_TARGET_VIEW_DESC rvd{};
 		switch (bd.Format) {  // a typeless buffer needs its view typed
@@ -869,7 +991,7 @@ namespace Overlay
 		back->Release();
 		if (rtv) {
 			g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
-			ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+			DrawFrame(static_cast<float>(bd.Width), static_cast<float>(bd.Height));
 			rtv->Release();
 		}
 	}

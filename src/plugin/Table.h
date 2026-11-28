@@ -21,4 +21,5 @@ namespace Table
 	void DrawUi();
 	void Housekeeping();  // each Present, open or not (frees what the last table drew with)
 	void DrawPlaceHint();  // while placing a box or a frame: what it is, and the keys (in the table's look)
+	bool RightStickIsCamera();  // a controller's right stick turns the table (not the pointer) now
 }

@@ -131,11 +131,22 @@ namespace
 		return true;
 	}
 
+	// The game's swap chain (whatever a graphics mod has put there: ENB's, ReShade's, a frame generator's), checked
+	// to really be one before anything is done with it
 	IDXGISwapChain* GameSwapChain()
 	{
 		__try {
 			auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
-			return renderer ? reinterpret_cast<IDXGISwapChain*>(renderer->GetRuntimeData().renderWindows[0].swapChain) : nullptr;
+			auto* sc = renderer ? reinterpret_cast<IDXGISwapChain*>(renderer->GetRuntimeData().renderWindows[0].swapChain) : nullptr;
+			if (!sc) {
+				return nullptr;
+			}
+			IDXGISwapChain* probe = nullptr;
+			if (FAILED(sc->QueryInterface(__uuidof(IDXGISwapChain), reinterpret_cast<void**>(&probe))) || !probe) {
+				return nullptr;
+			}
+			probe->Release();
+			return sc;
 		} __except (Overlay::SehFilter(GetExceptionInformation(), "GameSwapChain")) {
 			return nullptr;
 		}
