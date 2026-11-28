@@ -100,6 +100,7 @@ namespace Table
 		int   g_size = 1;         // the puzzle's size (0 Small .. 3 Extra Large)
 		bool  g_sizeOpen = false; // the difficulty chooser is up
 		int   g_sizeFocus = 1;    // (its choice on the D-pad)
+		void  OpenSizes();
 		bool  g_complete = false;
 		float g_completeT = 0.0f;
 		float g_time = 0.0f;
