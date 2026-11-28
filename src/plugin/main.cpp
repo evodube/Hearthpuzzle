@@ -40,15 +40,35 @@ namespace
 	}
 
 	// ------------------------------------------------------------------ Present hook (and Present1, as SkyrimPainter)
+	// Each swap chain type (vtable) is hooked ONCE, and what its Present slot held then is kept for good as the next in
+	// line. Other overlays (HUD widgets, UI frameworks) hook the same slot after us and call us in turn: hooking that
+	// slot again would take their chain, which ends in us, as our next in line, and Present would go round in a loop
+	// until the stack ran out. So a vtable already hooked is never hooked again, whatever is in its slot now.
 	using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 	using Present1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
-	PresentFn                  g_originalPresent = nullptr;
-	Present1Fn                 g_originalPresent1 = nullptr;
 	std::atomic<bool>          g_presentDisabled{ false };
 	std::atomic<bool>          g_tickDisabled{ false };
 	std::atomic<std::uint64_t> g_presents{ 0 };
 	thread_local int           t_inPresent = 0;  // Present1 may call Present (or the other way round): once a frame
-	IDXGISwapChain*            g_hookedSc = nullptr;
+	constexpr int              kMaxDepth = 6;     // deeper than this, Present has come back round to us in a loop
+	std::atomic<bool>          g_loopSaid{ false };
+
+	// vtable -> the original (next in line) for that vtable; written once each (main thread), read from Present
+	constexpr int                      kTypes = 4;
+	std::array<std::atomic<void**>, kTypes> g_vt{}, g_vt1{};
+	std::array<std::atomic<void*>, kTypes>  g_orig{}, g_orig1{};
+
+	void* OriginalFor(const std::array<std::atomic<void**>, kTypes>& a_vts, const std::array<std::atomic<void*>, kTypes>& a_origs, void* a_obj)
+	{
+		auto** vt = *reinterpret_cast<void***>(a_obj);
+		for (int i = 0; i < kTypes; ++i) {
+			if (a_vts[i].load(std::memory_order_acquire) == vt) {
+				return a_origs[i].load(std::memory_order_acquire);
+			}
+		}
+		// (an object of a type not hooked by us, reaching us through another mod: the first type's next in line)
+		return a_origs[0].load(std::memory_order_acquire);
+	}
 
 	void SafeOnPresent(IDXGISwapChain* a_sc)
 	{
@@ -79,12 +99,29 @@ namespace
 		}
 	}
 
+	// Present came back to us more than kMaxDepth deep: the hooks of several mods are calling each other in a circle.
+	// The circle is broken here (this frame isn't shown) rather than run until the stack overflows.
+	bool LoopedBack()
+	{
+		if (t_inPresent <= kMaxDepth) {
+			return false;
+		}
+		if (!g_loopSaid.exchange(true)) {
+			spdlog::error("Present hooks are calling each other in a loop (another overlay mod hooked Present again after us): breaking it");
+		}
+		return true;
+	}
+
 	HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* a_sc, UINT a_sync, UINT a_flags)
 	{
 		if (t_inPresent++ == 0) {
 			OnFrame(a_sc);
 		}
-		const HRESULT hr = g_originalPresent(a_sc, a_sync, a_flags);
+		HRESULT hr = S_OK;
+		if (!LoopedBack()) {
+			auto next = reinterpret_cast<PresentFn>(OriginalFor(g_vt, g_orig, a_sc));
+			hr = next ? next(a_sc, a_sync, a_flags) : S_OK;
+		}
 		--t_inPresent;
 		return hr;
 	}
@@ -94,22 +131,52 @@ namespace
 		if (t_inPresent++ == 0) {
 			OnFrame(a_sc);
 		}
-		const HRESULT hr = g_originalPresent1(a_sc, a_sync, a_flags, a_params);
+		HRESULT hr = S_OK;
+		if (!LoopedBack()) {
+			auto next = reinterpret_cast<Present1Fn>(OriginalFor(g_vt1, g_orig1, a_sc));
+			hr = next ? next(a_sc, a_sync, a_flags, a_params) : S_OK;
+		}
 		--t_inPresent;
 		return hr;
 	}
 
-	bool PatchSlot(void** a_vtable, int a_slot, void* a_hook, void** a_original)
+	bool Hooked(const std::array<std::atomic<void**>, kTypes>& a_vts, void** a_vt)
 	{
-		if (a_vtable[a_slot] == a_hook) {
+		for (const auto& v : a_vts) {
+			if (v.load() == a_vt) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// One vtable's slot hooked, its next in line kept for good (never a vtable already hooked: see above)
+	bool PatchSlot(std::array<std::atomic<void**>, kTypes>& a_vts, std::array<std::atomic<void*>, kTypes>& a_origs, void** a_vtable, int a_slot, void* a_hook)
+	{
+		if (Hooked(a_vts, a_vtable)) {
 			return true;
+		}
+		if (a_vtable[a_slot] == a_hook) {
+			return false;  // (our hook copied into a vtable we didn't hook: no original to keep, left alone)
+		}
+		int free = -1;
+		for (int i = 0; i < kTypes; ++i) {
+			if (!a_vts[i].load()) {
+				free = i;
+				break;
+			}
+		}
+		if (free < 0) {
+			spdlog::warn("Present: too many swap chain types, not hooking another");
+			return false;
 		}
 		DWORD old = 0;
 		if (!::VirtualProtect(&a_vtable[a_slot], sizeof(void*), PAGE_EXECUTE_READWRITE, &old)) {
 			spdlog::error("VirtualProtect failed ({})", ::GetLastError());
 			return false;
 		}
-		*a_original = a_vtable[a_slot];
+		a_origs[free].store(a_vtable[a_slot], std::memory_order_release);
+		a_vts[free].store(a_vtable, std::memory_order_release);
 		a_vtable[a_slot] = a_hook;
 		::VirtualProtect(&a_vtable[a_slot], sizeof(void*), old, &old);
 		return true;
@@ -118,16 +185,14 @@ namespace
 	bool PatchPresentSlot(IDXGISwapChain* a_sc)
 	{
 		auto** vtable = *reinterpret_cast<void***>(a_sc);
-		if (!PatchSlot(vtable, 8, reinterpret_cast<void*>(&HookedPresent), reinterpret_cast<void**>(&g_originalPresent))) {
+		if (!PatchSlot(g_vt, g_orig, vtable, 8, reinterpret_cast<void*>(&HookedPresent))) {
 			return false;
 		}
 		IDXGISwapChain1* sc1 = nullptr;
 		if (SUCCEEDED(a_sc->QueryInterface(__uuidof(IDXGISwapChain1), reinterpret_cast<void**>(&sc1))) && sc1) {
-			auto** vt1 = *reinterpret_cast<void***>(sc1);
-			PatchSlot(vt1, 22, reinterpret_cast<void*>(&HookedPresent1), reinterpret_cast<void**>(&g_originalPresent1));
+			PatchSlot(g_vt1, g_orig1, *reinterpret_cast<void***>(sc1), 22, reinterpret_cast<void*>(&HookedPresent1));
 			sc1->Release();
 		}
-		g_hookedSc = a_sc;
 		return true;
 	}
 
@@ -158,8 +223,9 @@ namespace
 		if (!sc || !PatchPresentSlot(sc)) {
 			return false;
 		}
-		// another mod may put its own swap chain in later (frame generation, upscalers): if frames stop coming through
-		// the hook, the game's swap chain is hooked again
+		// another mod may put a swap chain of its own in later (frame generation, upscalers): if frames stop coming
+		// through the hook and the game's swap chain is of a type not hooked yet, that type is hooked. (A type already
+		// hooked never is again, even if other mods have hooked it since: see above.)
 		std::thread([] {
 			int tries = 0;
 			for (std::uint64_t last = g_presents; tries < 20;) {
@@ -172,8 +238,8 @@ namespace
 				++tries;
 				SKSE::GetTaskInterface()->AddTask([] {
 					auto* sc = GameSwapChain();
-					if (sc && (sc != g_hookedSc || (*reinterpret_cast<void***>(sc))[8] != reinterpret_cast<void*>(&HookedPresent))) {
-						spdlog::info("No frames through the Present hook - hooking the game's swap chain again");
+					if (sc && !Hooked(g_vt, *reinterpret_cast<void***>(sc))) {
+						spdlog::info("No frames through the Present hook, and the game's swap chain is a new one: hooking it");
 						PatchPresentSlot(sc);
 					}
 				});
