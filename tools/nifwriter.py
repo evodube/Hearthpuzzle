@@ -68,8 +68,9 @@ class Mesh:
         self.tint = (255, 255, 255, 255)  # the colour (RGBA) quads added from now on get: the shader multiplies the texture by it
         self.colors = []                  # each vertex's colour
 
-    def quad(self, p0, p1, p2, p3, uv=((0, 1), (1, 1), (1, 0), (0, 0))):
-        """p0..p3 counter-clockwise seen from the front (bottom-left, bottom-right, top-right, top-left)."""
+    def quad(self, p0, p1, p2, p3, uv=((0, 1), (1, 1), (1, 0), (0, 0)), u_along_side=False):
+        """p0..p3 counter-clockwise seen from the front (bottom-left, bottom-right, top-right, top-left).
+        u_along_side: +U runs p0 -> p3 (and +V p0 -> p1) instead of +U p0 -> p1 (and +V p3 -> p0)."""
         ax, ay, az = (p1[i] - p0[i] for i in range(3))
         bx, by, bz = (p3[i] - p0[i] for i in range(3))
         n = (ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx)
@@ -77,6 +78,9 @@ class Mesh:
         n = tuple(c / ln for c in n)
         la = math.sqrt(ax * ax + ay * ay + az * az) or 1.0
         t = (ax / la, ay / la, az / la)  # along +U
+        if u_along_side:
+            lb = math.sqrt(bx * bx + by * by + bz * bz) or 1.0
+            t = (bx / lb, by / lb, bz / lb)
         b = (n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0])
         base = len(self.verts)
         for p, (u, v) in zip((p0, p1, p2, p3), uv):

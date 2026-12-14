@@ -29,7 +29,10 @@ TEXTURES = os.path.join(ROOT, "Data", "textures", "Hearthpuzzle")
 TEX = "textures\\Hearthpuzzle\\"
 # the game's own furniture wood (vanilla, so a texture replacer that covers it covers the box too)
 GAME_WOOD, GAME_WOOD_N = "textures\\clutter\\furniturewood01.dds", "textures\\clutter\\furniturewood01_n.dds"
-WOOD_TILE = 32.0                                 # game units the furniture wood covers before it repeats
+# furniturewood01 is an atlas: its right half is six boards side by side, the grain running down (v); its left half has
+# a metal plate, a painted panel and end grain. The box's wood only ever uses one of these boards (u, inside its edges).
+WOOD_BOARDS = [(1048, 1163), (1187, 1311), (1335, 1458), (1482, 1608), (1632, 1756), (1780, 1907)]  # of 2048
+WOOD_V = 80.0                                    # game units a board of the texture runs before it repeats
 FLAT_N = TEX + "flat_n.dds"
 
 # sizes (game units)
@@ -226,6 +229,30 @@ def textures():
 
 
 # ------------------------------------------------------------------ meshes
+def plank(m, rng, x0, x1, y0, y1, z0, z1, skip=()):
+    """A box of the furniture wood: each face takes one of the texture's boards, its width across the face's short
+    side and the grain along its long side (so nothing ever shows the atlas's plate, panel or end grain)."""
+    def face(key, p0, p1, p2, p3, la, lb):
+        if key in skip:
+            return
+        a, b = WOOD_BOARDS[rng.randrange(len(WOOD_BOARDS))]
+        u0, u1 = a / 2048, b / 2048
+        v0 = rng.uniform(0, 1)
+        if la >= lb:  # grain along p0 -> p1: +V that way, +U p0 -> p3
+            v1 = v0 + la / WOOD_V
+            m.quad(p0, p1, p2, p3, ((u0, v0), (u0, v1), (u1, v1), (u1, v0)), u_along_side=True)
+        else:  # grain along p0 -> p3: +U p0 -> p1, +V p3 -> p0 (as cuboid maps)
+            v1 = v0 + lb / WOOD_V
+            m.quad(p0, p1, p2, p3, ((u0, v1), (u1, v1), (u1, v0), (u0, v0)))
+    dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
+    face("+y", (x1, y1, z0), (x0, y1, z0), (x0, y1, z1), (x1, y1, z1), dx, dz)
+    face("-y", (x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), dx, dz)
+    face("-x", (x0, y1, z0), (x0, y0, z0), (x0, y0, z1), (x0, y1, z1), dy, dz)
+    face("+x", (x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1), dy, dz)
+    face("+z", (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), dx, dy)
+    face("-z", (x0, y1, z0), (x1, y1, z0), (x1, y0, z0), (x0, y0, z0), dx, dy)
+
+
 def cuboid(m, x0, x1, y0, y1, z0, z1, uscale=None, skip=(), uoff=0.0, voff=0.0):
     """A box with every face mapped (u along its longer side). skip: faces to leave out ('+z', '-y', ...);
     uoff, voff: where on the texture it starts (so boards cut from the same wood don't all show the same grain)."""
@@ -265,16 +292,15 @@ def box_meshes():
         # each board a shade of its own and its own stretch of the grain, so they read as boards
         k = rng.randint(212, 255)
         wood.tint = (k, k, k, 255)
-        cuboid(wood, x0, x1, y0, y1, z0, z1, uscale=WOOD_TILE, skip=skip,
-               uoff=rng.uniform(0, 1), voff=rng.uniform(0, 1))
+        plank(wood, rng, x0, x1, y0, y1, z0, z1, skip=skip)
 
     out = [wood]
     # the core: the same wood, dark, just inside the boards (what you see in a join)
     core = wood
     wood.tint = (70, 56, 46, 255)
     i = 0.12
-    cuboid(core, -hx + i, hx - i, -hy + i, hy - i, 0.05, zl0 + 0.3, uscale=WOOD_TILE, skip=("-z",))
-    cuboid(core, -hx - o + i, hx + o - i, -hy - o + i, hy + o - i, zl0, zl1 - i, uscale=WOOD_TILE, skip=("-z",))
+    plank(core, rng, -hx + i, hx - i, -hy + i, hy - i, 0.05, zl0 + 0.3, skip=("-z",))
+    plank(core, rng, -hx - o + i, hx + o - i, -hy - o + i, hy + o - i, zl0, zl1 - i, skip=("-z",))
     # the body: two boards up each side (front and back run the full width, the ends fit between them)
     split = (zb - BASE_H) * 0.5 + BASE_H
     rows = [(BASE_H, split - J / 2), (split + J / 2, zb)]
