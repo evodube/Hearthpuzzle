@@ -1,0 +1,12 @@
+
+  1>Checking Build System
+  Building Custom Rule D:/a/Hearthpuzzle/Hearthpuzzle/extern/CommonLibSSE-NG/CMakeLists.txt
+  CommonLibSSE.vcxproj -> D:\a\Hearthpuzzle\Hearthpuzzle\build\extern\CommonLibSSE-NG\Release\CommonLibSSE.lib
+  Building Custom Rule D:/a/Hearthpuzzle/Hearthpuzzle/CMakeLists.txt
+  __HearthpuzzlePlugin.cpp
+  Puzzles.cpp
+  Table.cpp
+  Generating Code...
+     Creating library D:/a/Hearthpuzzle/Hearthpuzzle/build/Release/Hearthpuzzle.lib and object D:/a/Hearthpuzzle/Hearthpuzzle/build/Release/Hearthpuzzle.exp
+  Hearthpuzzle.vcxproj -> D:\a\Hearthpuzzle\Hearthpuzzle\build\Release\Hearthpuzzle.dll
+  Building Custom Rule D:/a/Hearthpuzzle/Hearthpuzzle/CMakeLists.txt
