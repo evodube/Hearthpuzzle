@@ -149,7 +149,7 @@ namespace Puzzles
 		std::string OldLidDds(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_lid.dds"; }
 		std::string FrameDds(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_frame.dds"; }
 		// beside a framed picture made with today's seams: one without it was made with stronger ones, and is made again
-		std::string FrameMark(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_frame.seams2"; }
+		std::string FrameMark(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_frame.seams3"; }
 
 		int PiecesOf(const Slot& a_s)
 		{
@@ -352,7 +352,7 @@ namespace Puzzles
 			const float sx = W / boardW, sy = H / boardH;
 			// the height: 1 on a piece, down to 0 in a seam
 			std::vector<float> height(static_cast<std::size_t>(W) * H, 1.0f);
-			const float        r = (std::max)(1.3f, W / 700.0f);
+			const float        r = (std::max)(1.2f, W / 820.0f);
 			auto               groove = [&](float ax, float ay, float bx, float by) {
 				const int   x0 = (std::max)(0, static_cast<int>(std::floor((std::min)(ax, bx) - r - 1)));
 				const int   x1 = (std::min)(W - 1, static_cast<int>(std::ceil((std::max)(ax, bx) + r + 1)));
@@ -396,14 +396,14 @@ namespace Puzzles
 			for (auto& t : tint) {
 				t = rng.Uniform(-0.025f, 0.025f);
 			}
-			const float strength = 1.3f;
+			const float strength = 0.7f;
 			for (int y = 0; y < H; ++y) {
 				const int row = (std::min)(rows - 1, static_cast<int>(y / (H / static_cast<float>(rows))));
 				for (int x = 0; x < W; ++x) {
 					const std::size_t i = static_cast<std::size_t>(y) * W + x;
 					const float       h = height[i];
 					const int         col = (std::min)(cols - 1, static_cast<int>(x / (W / static_cast<float>(cols))));
-					const float       shade = (0.84f + 0.16f * h) * (1.0f + tint[static_cast<std::size_t>(row) * cols + col]);
+					const float       shade = (0.93f + 0.07f * h) * (1.0f + tint[static_cast<std::size_t>(row) * cols + col]);
 					for (int c = 0; c < 3; ++c) {
 						colour[i * 4 + c] = static_cast<std::uint8_t>(std::clamp(colour[i * 4 + c] * shade, 0.0f, 255.0f));
 					}

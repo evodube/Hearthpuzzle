@@ -10,7 +10,7 @@
                                               Hearthframe's frames: see tools/frames.py)
   Data/meshes/Hearthpuzzle/BoxItemInv.nif     the box as the inventory shows it: stood up, its lid toward +Y, the side
                                               the inventory looks at (FrameItem.nif already faces +Y)
-  Data/textures/Hearthpuzzle/*.dds            the box's iron, the card, the frame's wood, the art shown before the DLL's is on
+  Data/textures/Hearthpuzzle/*.dds            the card, the frame's wood, the art shown before the DLL's is on
 
 and tools/bounds.json (each mesh's bounds, for the plugin's OBND). Units are game units (about 1.4 cm), z up.
 
@@ -33,6 +33,10 @@ GAME_WOOD, GAME_WOOD_N = "textures\\clutter\\furniturewood01.dds", "textures\\cl
 # a metal plate, a painted panel and end grain. The box's wood only ever uses one of these boards (u, inside its edges).
 WOOD_BOARDS = [(1048, 1163), (1187, 1311), (1335, 1458), (1482, 1608), (1632, 1756), (1780, 1907)]  # of 2048
 WOOD_V = 80.0                                    # game units a board of the texture runs before it repeats
+# the game's iron banding: woodmetalstrip02.dds has a strip of iron down its right edge (its grain down, as the wood's)
+GAME_IRON, GAME_IRON_N = "textures\\clutter\\woodmetalstrip02.dds", "textures\\clutter\\woodmetalstrip02_n.dds"
+IRON_STRIP = [(1810, 2030)]                      # of 2048
+IRON_V = 40.0
 FLAT_N = TEX + "flat_n.dds"
 
 # sizes (game units)
@@ -201,21 +205,6 @@ def wood(w, h):
     return img
 
 
-def iron(w, h):
-    """Old blackened iron: dark grey, hammered, a little rust."""
-    rng = random.Random(13)
-    img = Image.new("RGB", (w, h), (58, 56, 54))
-    d = ImageDraw.Draw(img)
-    for _ in range(900):
-        x, y, r = rng.uniform(0, w), rng.uniform(0, h), rng.uniform(1, 5)
-        v = rng.randint(-14, 14)
-        d.ellipse([x - r, y - r, x + r, y + r], fill=(58 + v, 56 + v, 54 + v))
-    for _ in range(14):
-        x, y, r = rng.uniform(0, w), rng.uniform(0, h), rng.uniform(1.5, 4)
-        d.ellipse([x - r, y - r, x + r, y + r], fill=(rng.randint(74, 88), rng.randint(54, 60), rng.randint(42, 48)))
-    return img.filter(ImageFilter.GaussianBlur(1.2))
-
-
 def textures():
     os.makedirs(TEXTURES, exist_ok=True)
     flat_normal(os.path.join(TEXTURES, "flat_n.dds"))
@@ -223,26 +212,27 @@ def textures():
     dds(os.path.join(TEXTURES, "picture_blank.dds"), seams(painted_scene(512, 384, 7), 8, 6, 3))
     dds(os.path.join(TEXTURES, "card.dds"), card(256, 256))
     dds(os.path.join(TEXTURES, "wood.dds"), wood(512, 128))
-    dds(os.path.join(TEXTURES, "iron.dds"), iron(128, 128))
     art.save(os.path.join(ROOT, "assets", "box_art.png"))
     print("textures written")
 
 
 # ------------------------------------------------------------------ meshes
-def plank(m, rng, x0, x1, y0, y1, z0, z1, skip=()):
+def plank(m, rng, x0, x1, y0, y1, z0, z1, skip=(), strips=None, v_units=WOOD_V):
     """A box of the furniture wood: each face takes one of the texture's boards, its width across the face's short
-    side and the grain along its long side (so nothing ever shows the atlas's plate, panel or end grain)."""
+    side and the grain along its long side (so nothing ever shows the atlas's plate, panel or end grain).
+    strips, v_units: another texture's strips (the iron's) and how far one runs before it repeats."""
+    strips = strips or WOOD_BOARDS
     def face(key, p0, p1, p2, p3, la, lb):
         if key in skip:
             return
-        a, b = WOOD_BOARDS[rng.randrange(len(WOOD_BOARDS))]
+        a, b = strips[rng.randrange(len(strips))]
         u0, u1 = a / 2048, b / 2048
         v0 = rng.uniform(0, 1)
         if la >= lb:  # grain along p0 -> p1: +V that way, +U p0 -> p3
-            v1 = v0 + la / WOOD_V
+            v1 = v0 + la / v_units
             m.quad(p0, p1, p2, p3, ((u0, v0), (u0, v1), (u1, v1), (u1, v0)), u_along_side=True)
         else:  # grain along p0 -> p3: +U p0 -> p1, +V p3 -> p0 (as cuboid maps)
-            v1 = v0 + lb / WOOD_V
+            v1 = v0 + lb / v_units
             m.quad(p0, p1, p2, p3, ((u0, v1), (u1, v1), (u1, v0), (u0, v0)))
     dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
     face("+y", (x1, y1, z0), (x0, y1, z0), (x0, y1, z1), (x1, y1, z1), dx, dz)
@@ -276,7 +266,7 @@ def cuboid(m, x0, x1, y0, y1, z0, z1, uscale=None, skip=(), uoff=0.0, voff=0.0):
 
 def box_meshes():
     """The puzzle box, bottom at z = 0, centred, its front (where you stand to look at it) toward -Y: a small chest of
-    boards (the game's furniture wood) on a dark core that shows in the joins, a lid that overhangs the body a little,
+    boards (the game's furniture wood, and its iron banding) on a dark core that shows in the joins, a lid that overhangs the body a little,
     iron on the corners, a hasp and lock plate on the front, hinges at the back and a handle on each end."""
     rng = random.Random(21)
     hx, hy = BOX_W / 2, BOX_D / 2
@@ -327,11 +317,11 @@ def box_meshes():
         board(-hx - o, hx + o, y0, y0 + d, sk, zl1)
 
     # iron
-    iron = nw.Mesh("HPBoxIron", TEX + "iron.dds", FLAT_N)
-    iron.spec_strength, iron.glossiness = 0.9, 55.0
+    iron = nw.Mesh("HPBoxIron", GAME_IRON, GAME_IRON_N)
+    iron.spec_strength, iron.glossiness = 0.7, 45.0
 
-    def strap(m, *a, **k):  # (the iron's texture covers 6 units)
-        cuboid(m, *a, uscale=6.0, **k)
+    def strap(m, *a, **k):  # (the game's iron)
+        plank(m, rng, *a, strips=IRON_STRIP, v_units=IRON_V, **k)
     t, w, r = 0.1, 1.15, 0.24                   # a strap's thickness and width; a rivet
 
     def rivet(x, y, z, axis):
