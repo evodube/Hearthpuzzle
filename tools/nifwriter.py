@@ -65,6 +65,8 @@ class Mesh:
         self.glossiness = 10.0
         self.spec_strength = 0.15
         self.alpha_flags = None  # NiAlphaProperty flags, or None for opaque
+        self.tint = (255, 255, 255, 255)  # the colour (RGBA) quads added from now on get: the shader multiplies the texture by it
+        self.colors = []                  # each vertex's colour
 
     def quad(self, p0, p1, p2, p3, uv=((0, 1), (1, 1), (1, 0), (0, 0))):
         """p0..p3 counter-clockwise seen from the front (bottom-left, bottom-right, top-right, top-left)."""
@@ -79,6 +81,7 @@ class Mesh:
         base = len(self.verts)
         for p, (u, v) in zip((p0, p1, p2, p3), uv):
             self.verts.append((p, (u, v), n, t, b))
+            self.colors.append(self.tint)
         self.tris.append((base, base + 1, base + 2))
         self.tris.append((base, base + 2, base + 3))
 
@@ -110,13 +113,13 @@ STRIDE = 32
 VDESC = (STRIDE // 4) | (4 << 8) | (5 << 16) | (6 << 20) | (7 << 24) | (VFLAGS << 44)
 
 
-def _vertex(v):
+def _vertex(v, tint=(255, 255, 255, 255)):
     (p, (u, vv), n, t, b) = v
     out = _f(*p) + _f(b[0])                      # position + bitangent X
     out += _half(u) + _half(vv)                  # UV
     out += bytes((_nb(n[0]), _nb(n[1]), _nb(n[2]), _nb(b[1])))  # normal + bitangent Y
     out += bytes((_nb(t[0]), _nb(t[1]), _nb(t[2]), _nb(b[2])))  # tangent + bitangent Z
-    out += b"\xff\xff\xff\xff"                    # vertex colour (white)
+    out += bytes(tint)                           # vertex colour
     assert len(out) == STRIDE
     return out
 
@@ -157,7 +160,7 @@ class Nif:
         nv, nt = len(m.verts), len(m.tris)
         assert nv < 65536 and nt < 65536
         d += struct.pack("<HHI", nt, nv, STRIDE * nv + 6 * nt)
-        d += b"".join(_vertex(v) for v in m.verts)
+        d += b"".join(_vertex(v, m.colors[k] if k < len(m.colors) else (255, 255, 255, 255)) for k, v in enumerate(m.verts))
         d += b"".join(struct.pack("<3H", *t) for t in m.tris)
         d += struct.pack("<I", 0)  # particle data size
         return d

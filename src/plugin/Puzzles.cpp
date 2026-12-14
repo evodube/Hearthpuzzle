@@ -148,6 +148,8 @@ namespace Puzzles
 		std::string LidDds(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_lidw.dds"; }
 		std::string OldLidDds(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_lid.dds"; }
 		std::string FrameDds(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_frame.dds"; }
+		// beside a framed picture made with today's seams: one without it was made with fainter ones, and is made again
+		std::string FrameMark(const std::string& a_id) { return "textures\\Hearthpuzzle\\Made\\" + a_id + "_frame.seams2"; }
 
 		int PiecesOf(const Slot& a_s)
 		{
@@ -290,7 +292,7 @@ namespace Puzzles
 			std::thread([a_id] {
 				std::this_thread::sleep_for(std::chrono::seconds(5));
 				std::error_code ec;
-				for (const auto& f : { LidDds(a_id), OldLidDds(a_id), FrameDds(a_id), Art::NormalPath(FrameDds(a_id)) }) {
+				for (const auto& f : { LidDds(a_id), OldLidDds(a_id), FrameDds(a_id), Art::NormalPath(FrameDds(a_id)), FrameMark(a_id) }) {
 					fs::remove(Art::DataPath(f), ec);
 				}
 			}).detach();
@@ -350,7 +352,7 @@ namespace Puzzles
 			const float sx = W / boardW, sy = H / boardH;
 			// the height: 1 on a piece, down to 0 in a seam
 			std::vector<float> height(static_cast<std::size_t>(W) * H, 1.0f);
-			const float        r = (std::max)(1.6f, W / 560.0f);
+			const float        r = (std::max)(2.0f, W / 440.0f);
 			auto               groove = [&](float ax, float ay, float bx, float by) {
 				const int   x0 = (std::max)(0, static_cast<int>(std::floor((std::min)(ax, bx) - r - 1)));
 				const int   x1 = (std::min)(W - 1, static_cast<int>(std::ceil((std::max)(ax, bx) + r + 1)));
@@ -394,14 +396,14 @@ namespace Puzzles
 			for (auto& t : tint) {
 				t = rng.Uniform(-0.025f, 0.025f);
 			}
-			const float strength = 2.2f;
+			const float strength = 3.0f;
 			for (int y = 0; y < H; ++y) {
 				const int row = (std::min)(rows - 1, static_cast<int>(y / (H / static_cast<float>(rows))));
 				for (int x = 0; x < W; ++x) {
 					const std::size_t i = static_cast<std::size_t>(y) * W + x;
 					const float       h = height[i];
 					const int         col = (std::min)(cols - 1, static_cast<int>(x / (W / static_cast<float>(cols))));
-					const float       shade = (0.62f + 0.38f * h) * (1.0f + tint[static_cast<std::size_t>(row) * cols + col]);
+					const float       shade = (0.30f + 0.70f * h) * (1.0f + tint[static_cast<std::size_t>(row) * cols + col]);
 					for (int c = 0; c < 3; ++c) {
 						colour[i * 4 + c] = static_cast<std::uint8_t>(std::clamp(colour[i * 4 + c] * shade, 0.0f, 255.0f));
 					}
@@ -419,8 +421,12 @@ namespace Puzzles
 				}
 			}
 			const auto dds = FrameDds(a_s.id);
-			return Dds::ConvertNormalMap(normal.data(), W, H, W, H, Art::DataPath(Art::NormalPath(dds)), a_err) &&
-			       Dds::ConvertPixels(colour.data(), W, H, W, H, Art::DataPath(dds), a_err);
+			if (!Dds::ConvertNormalMap(normal.data(), W, H, W, H, Art::DataPath(Art::NormalPath(dds)), a_err) ||
+				!Dds::ConvertPixels(colour.data(), W, H, W, H, Art::DataPath(dds), a_err)) {
+				return false;
+			}
+			std::ofstream(Art::DataPath(FrameMark(a_s.id)), std::ios::binary) << "2";
+			return true;
 		}
 
 		void EnsureTextures(int a_slot)
@@ -441,7 +447,7 @@ namespace Puzzles
 			if (fs::exists(Art::DataPath(LidDds(s.id)), ec) || fs::exists(Art::DataPath(OldLidDds(s.id)), ec)) {
 				DeleteLidLater(s.id);  // (a box lid picture from before the box was plain wood)
 			}
-			if (s.finished && !fs::exists(Art::DataPath(FrameDds(s.id)), ec)) {
+			if (s.finished && (!fs::exists(Art::DataPath(FrameDds(s.id)), ec) || !fs::exists(Art::DataPath(FrameMark(s.id)), ec))) {
 				g_jobs.Run([s] {
 					std::string err;
 					if (MakeFrame(s, err)) {

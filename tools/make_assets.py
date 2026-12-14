@@ -4,13 +4,13 @@
 """Builds the meshes and textures (Python 3 + Pillow):
 
   Data/meshes/Hearthpuzzle/Box.nif            the puzzle box set down in the world (activator, static collision);
-                                              a plain wooden box (no picture on it)
+                                              a small iron-bound chest of boards (no picture on it)
   Data/meshes/Hearthpuzzle/BoxItem.nif        the same box as an item (falls and rolls: clutter collision)
   Data/meshes/Hearthpuzzle/FrameItem.nif      a framed puzzle as an item in your pack (on a wall it hangs in one of
                                               Hearthframe's frames: see tools/frames.py)
   Data/meshes/Hearthpuzzle/BoxItemInv.nif     the box as the inventory shows it: stood up, its lid toward +Y, the side
                                               the inventory looks at (FrameItem.nif already faces +Y)
-  Data/textures/Hearthpuzzle/*.dds            the box's card, the frame's wood, the art shown before the DLL's is on
+  Data/textures/Hearthpuzzle/*.dds            the box's iron, the card, the frame's wood, the art shown before the DLL's is on
 
 and tools/bounds.json (each mesh's bounds, for the plugin's OBND). Units are game units (about 1.4 cm), z up.
 
@@ -34,7 +34,9 @@ FLAT_N = TEX + "flat_n.dds"
 
 # sizes (game units)
 BOX_W, BOX_D, BOX_H = 24.0, 18.0, 6.0          # the box: wide, deep, high
-LID_RIM, RIM_H = 1.4, 0.35                       # the wooden rim round the lid's picture: its width and height
+BOARD, JOIN = 0.7, 0.1                           # the box's boards: thickness, and the gap between two of them
+BASE_H, LID_H, LID_TOP, LID_OVER = 0.7, 1.7, 0.55, 0.3   # its plinth; the lid's height, its top boards, its overhang
+LID_GAP = 0.18                                   # the dark line between the lid and the body
 PIC_L = (64.0, 48.0)                             # the framed picture, lying (w, h); standing is (48, 64)
 BORDER, FRAME_DEPTH, PIC_BACK = 3.6, 2.4, 1.2    # the frame's width, depth, and how far back the picture sits
 BARE_DEPTH = 0.8                                 # a finished puzzle hung with no frame: its board's thickness
@@ -196,6 +198,21 @@ def wood(w, h):
     return img
 
 
+def iron(w, h):
+    """Old blackened iron: dark grey, hammered, a little rust."""
+    rng = random.Random(13)
+    img = Image.new("RGB", (w, h), (58, 56, 54))
+    d = ImageDraw.Draw(img)
+    for _ in range(900):
+        x, y, r = rng.uniform(0, w), rng.uniform(0, h), rng.uniform(1, 5)
+        v = rng.randint(-14, 14)
+        d.ellipse([x - r, y - r, x + r, y + r], fill=(58 + v, 56 + v, 54 + v))
+    for _ in range(14):
+        x, y, r = rng.uniform(0, w), rng.uniform(0, h), rng.uniform(1.5, 4)
+        d.ellipse([x - r, y - r, x + r, y + r], fill=(rng.randint(74, 88), rng.randint(54, 60), rng.randint(42, 48)))
+    return img.filter(ImageFilter.GaussianBlur(1.2))
+
+
 def textures():
     os.makedirs(TEXTURES, exist_ok=True)
     flat_normal(os.path.join(TEXTURES, "flat_n.dds"))
@@ -203,13 +220,15 @@ def textures():
     dds(os.path.join(TEXTURES, "picture_blank.dds"), seams(painted_scene(512, 384, 7), 8, 6, 3))
     dds(os.path.join(TEXTURES, "card.dds"), card(256, 256))
     dds(os.path.join(TEXTURES, "wood.dds"), wood(512, 128))
+    dds(os.path.join(TEXTURES, "iron.dds"), iron(128, 128))
     art.save(os.path.join(ROOT, "assets", "box_art.png"))
     print("textures written")
 
 
 # ------------------------------------------------------------------ meshes
-def cuboid(m, x0, x1, y0, y1, z0, z1, uscale=None, skip=()):
-    """A box with every face mapped (u along its longer side). skip: faces to leave out ('+z', '-y', ...)."""
+def cuboid(m, x0, x1, y0, y1, z0, z1, uscale=None, skip=(), uoff=0.0, voff=0.0):
+    """A box with every face mapped (u along its longer side). skip: faces to leave out ('+z', '-y', ...);
+    uoff, voff: where on the texture it starts (so boards cut from the same wood don't all show the same grain)."""
     def face(key, p0, p1, p2, p3, lu, lv):
         if key in skip:
             return
@@ -217,7 +236,8 @@ def cuboid(m, x0, x1, y0, y1, z0, z1, uscale=None, skip=()):
             su, sv = lu / uscale, lv / uscale
         else:
             su, sv = 1.0, 1.0
-        m.quad(p0, p1, p2, p3, ((0, sv), (su, sv), (su, 0), (0, 0)))
+        a, b = uoff, voff
+        m.quad(p0, p1, p2, p3, ((a, b + sv), (a + su, b + sv), (a + su, b), (a, b)))
     dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
     face("+y", (x1, y1, z0), (x0, y1, z0), (x0, y1, z1), (x1, y1, z1), dx, dz)
     face("-y", (x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), dx, dz)
@@ -228,20 +248,115 @@ def cuboid(m, x0, x1, y0, y1, z0, z1, uscale=None, skip=()):
 
 
 def box_meshes():
-    """The wooden box (the game's furniture wood), bottom at z = 0, centred, its front (where you stand to look at it)
-    toward -Y. A plain wooden box: its lid is the top inside a raised rim (no picture)."""
+    """The puzzle box, bottom at z = 0, centred, its front (where you stand to look at it) toward -Y: a small chest of
+    boards (the game's furniture wood) on a dark core that shows in the joins, a lid that overhangs the body a little,
+    iron on the corners, a hasp and lock plate on the front, hinges at the back and a handle on each end."""
+    rng = random.Random(21)
     hx, hy = BOX_W / 2, BOX_D / 2
-    body = nw.Mesh("HPBox", GAME_WOOD, GAME_WOOD_N)
-    body.spec_strength, body.glossiness = 0.3, 28.0
-    cuboid(body, -hx, hx, -hy, hy, 0.0, BOX_H, uscale=WOOD_TILE)
-    rim = nw.Mesh("HPBoxRim", GAME_WOOD, GAME_WOOD_N)
-    rim.spec_strength, rim.glossiness = 0.3, 28.0
-    r, z0, z1 = LID_RIM, BOX_H, BOX_H + RIM_H
-    cuboid(rim, -hx, hx, -hy, -hy + r, z0, z1, uscale=WOOD_TILE, skip=("-z",))           # front
-    cuboid(rim, -hx, hx, hy - r, hy, z0, z1, uscale=WOOD_TILE, skip=("-z",))             # back
-    cuboid(rim, -hx, -hx + r, -hy + r, hy - r, z0, z1, uscale=WOOD_TILE, skip=("-z", "-y", "+y"))  # sides
-    cuboid(rim, hx - r, hx, -hy + r, hy - r, z0, z1, uscale=WOOD_TILE, skip=("-z", "-y", "+y"))
-    return [body, rim]
+    T, J = BOARD, JOIN                          # a board's thickness; the gap between two boards
+    zb = BOX_H - LID_H - LID_GAP                # the body's top
+    zl0, zl1 = zb + LID_GAP, BOX_H              # the lid, bottom and top
+    o = LID_OVER
+
+    wood = nw.Mesh("HPBox", GAME_WOOD, GAME_WOOD_N)
+    wood.spec_strength, wood.glossiness = 0.3, 28.0
+
+    def board(x0, x1, y0, y1, z0, z1, skip=()):
+        # each board a shade of its own and its own stretch of the grain, so they read as boards
+        k = rng.randint(212, 255)
+        wood.tint = (k, k, k, 255)
+        cuboid(wood, x0, x1, y0, y1, z0, z1, uscale=WOOD_TILE, skip=skip,
+               uoff=rng.uniform(0, 1), voff=rng.uniform(0, 1))
+
+    out = [wood]
+    # the core: the same wood, dark, just inside the boards (what you see in a join)
+    core = wood
+    wood.tint = (70, 56, 46, 255)
+    i = 0.12
+    cuboid(core, -hx + i, hx - i, -hy + i, hy - i, 0.05, zl0 + 0.3, uscale=WOOD_TILE, skip=("-z",))
+    cuboid(core, -hx - o + i, hx + o - i, -hy - o + i, hy + o - i, zl0, zl1 - i, uscale=WOOD_TILE, skip=("-z",))
+    # the body: two boards up each side (front and back run the full width, the ends fit between them)
+    split = (zb - BASE_H) * 0.5 + BASE_H
+    rows = [(BASE_H, split - J / 2), (split + J / 2, zb)]
+    for z0, z1 in rows:
+        board(-hx, hx, -hy, -hy + T, z0, z1)                   # front
+        board(-hx, hx, hy - T, hy, z0, z1)                     # back
+        board(-hx, -hx + T, -hy + T, hy - T, z0, z1, skip=("-y", "+y"))  # ends
+        board(hx - T, hx, -hy + T, hy - T, z0, z1, skip=("-y", "+y"))
+    # a plinth round the foot, standing out a little
+    p = 0.18
+    board(-hx - p, hx + p, -hy - p, -hy + T, 0.0, BASE_H)
+    board(-hx - p, hx + p, hy - T, hy + p, 0.0, BASE_H)
+    board(-hx - p, -hx + T, -hy + T, hy - T, 0.0, BASE_H, skip=("-y", "+y"))
+    board(hx - T, hx + p, -hy + T, hy - T, 0.0, BASE_H, skip=("-y", "+y"))
+    # the lid: a skirt round it, three boards across the top
+    sk = zl1 - LID_TOP
+    board(-hx - o, hx + o, -hy - o, -hy - o + T, zl0, sk)
+    board(-hx - o, hx + o, hy + o - T, hy + o, zl0, sk)
+    board(-hx - o, -hx - o + T, -hy - o + T, hy + o - T, zl0, sk, skip=("-y", "+y"))
+    board(hx + o - T, hx + o, -hy - o + T, hy + o - T, zl0, sk, skip=("-y", "+y"))
+    d = (BOX_D + 2 * o - 2 * J) / 3
+    for k in range(3):
+        y0 = -hy - o + k * (d + J)
+        board(-hx - o, hx + o, y0, y0 + d, sk, zl1)
+
+    # iron
+    iron = nw.Mesh("HPBoxIron", TEX + "iron.dds", FLAT_N)
+    iron.spec_strength, iron.glossiness = 0.9, 55.0
+
+    def strap(m, *a, **k):  # (the iron's texture covers 6 units)
+        cuboid(m, *a, uscale=6.0, **k)
+    t, w, r = 0.1, 1.15, 0.24                   # a strap's thickness and width; a rivet
+
+    def rivet(x, y, z, axis):
+        a, b = r / 2, 0.08
+        if axis == "x":
+            strap(iron, x - b if x < 0 else x, x if x < 0 else x + b, y - a, y + a, z - a, z + a)
+        elif axis == "y":
+            strap(iron, x - a, x + a, y - b if y < 0 else y, y if y < 0 else y + b, z - a, z + a)
+        else:
+            strap(iron, x - a, x + a, y - a, y + a, z, z + b)
+
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            X, Y = sx * hx, sy * hy
+            # the body's corners: a strap round each, up from the plinth to the top
+            z0, z1 = BASE_H + 0.15, zb - 0.1
+            strap(iron, min(X, X - sx * w), max(X, X - sx * w), min(Y, Y + sy * t), max(Y, Y + sy * t), z0, z1)
+            strap(iron, min(X, X + sx * t), max(X, X + sx * t), min(Y, Y - sy * w), max(Y, Y - sy * w), z0, z1)
+            for zz in (z0 + 0.6, z1 - 0.6):
+                rivet(X - sx * w * 0.5, Y + sy * t, zz, "y")
+                rivet(X + sx * t, Y - sy * w * 0.5, zz, "x")
+            # the lid's corners: down its skirt, and a square on top
+            X2, Y2 = sx * (hx + o), sy * (hy + o)
+            strap(iron, min(X2, X2 - sx * w), max(X2, X2 - sx * w), min(Y2, Y2 + sy * t), max(Y2, Y2 + sy * t), zl0 + 0.1, zl1)
+            strap(iron, min(X2, X2 + sx * t), max(X2, X2 + sx * t), min(Y2, Y2 - sy * w), max(Y2, Y2 - sy * w), zl0 + 0.1, zl1)
+            strap(iron, min(X2, X2 - sx * 1.5), max(X2, X2 - sx * 1.5), min(Y2, Y2 - sy * 1.5), max(Y2, Y2 - sy * 1.5), zl1, zl1 + t)
+            rivet(X2 - sx * 0.8, Y2 - sy * 0.8, zl1 + t, "z")
+    # the hasp down from the lid, over the lock plate on the front
+    fy = -hy - o - t
+    strap(iron, -0.75, 0.75, fy, -hy - o, zb - 1.0, zl1 - 0.15)
+    rivet(0.0, fy, zl1 - 0.6, "y")
+    strap(iron, -1.4, 1.4, -hy - t, -hy, zb - 2.3, zb - 0.35)            # lock plate
+    strap(iron, -0.35, 0.35, -hy - t - 0.45, -hy - t, zb - 1.8, zb - 1.05)  # the lock's body
+    strap(iron, -0.07, 0.07, -hy - t - 0.46, -hy - t - 0.45, zb - 1.65, zb - 1.3)  # keyhole (just a mark)
+    for xx in (-1.05, 1.05):
+        rivet(xx, -hy - t, zb - 0.7, "y")
+        rivet(xx, -hy - t, zb - 1.95, "y")
+    # hinges at the back: a strap across the join, onto the lid
+    by = hy + o + t
+    for xx in (-hx * 0.55, hx * 0.55):
+        strap(iron, xx - 0.6, xx + 0.6, hy, hy + t, zb - 1.4, zb)
+        strap(iron, xx - 0.6, xx + 0.6, hy + o, by, zl0, zl1 - 0.1)
+        strap(iron, xx - 0.5, xx + 0.5, hy, by, zb - 0.05, zl0 + 0.05)   # the pin
+    # a handle on each end: two posts and a bar
+    for sx in (-1, 1):
+        X = sx * hx
+        for yy in (-1.4, 1.4):
+            strap(iron, min(X, X + sx * 0.55), max(X, X + sx * 0.55), yy - 0.18, yy + 0.18, zb - 1.7, zb - 1.35)
+        strap(iron, min(X + sx * 0.4, X + sx * 0.72), max(X + sx * 0.4, X + sx * 0.72), -1.6, 1.6, zb - 1.72, zb - 1.33)
+    out.append(iron)
+    return out
 
 
 def frame_meshes(portrait):
