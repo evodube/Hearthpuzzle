@@ -1,0 +1,49 @@
+Translating Hearthpuzzle
+========================
+
+Everything Hearthpuzzle shows is in one file: Data\Interface\Translations\Hearthpuzzle_ENGLISH.txt. This covers the
+table, the hang and frame windows, the messages, the puzzle item names, the frame names and the settings page in SKSE
+Menu Framework. A translation is a copy of that file in your language. You don't need to edit the DLL or the ESP.
+
+1. Copy Hearthpuzzle_ENGLISH.txt to Hearthpuzzle_<LANGUAGE>.txt in the same folder. <LANGUAGE> is the game's
+   language, as in Skyrim.ini (sLanguage) or in the names of the game's own Interface\Translations files: RUSSIAN,
+   GERMAN, FRENCH, SPANISH, ITALIAN, POLISH, CZECH, JAPANESE, CHINESE ...
+2. Translate the text after the Tab on each line. Never change the $HP_... key in front of it, or the Tab.
+3. Save it as UTF-16 LE with a BOM ("Unicode" in Notepad), like the game's own translation files. UTF-8 also works.
+   xTranslator can open and save these files too.
+
+The rules for each line
+  - {0}, {1} ... are filled in by the mod: a puzzle's title, a number, a frame's name. Keep every one, but put them
+    wherever your language needs them. For example, "Puzzle: {0} ({1} pieces)" could become "{0}: {1} Teile".
+  - \n is a new line.
+  - A line you leave out, or leave in English, is shown in English, so a translation can be finished bit by bit.
+    Hearthpuzzle.log (Documents\My Games\Skyrim Special Edition\SKSE) says how many lines are still in English.
+  - $HP_Key... lines are the names on the key caps (ENTER, ESC, SPACE ...). Letter keys and controller buttons are
+    shown as they are.
+  - $HP_Frame_... lines are the names of the 59 frames.
+  - $HP_Menu... lines are the settings page in SKSE Menu Framework.
+
+Letters and fonts
+  - Any script works. Characters the mod's own fonts don't have come from Windows' fonts automatically: Segoe UI for
+    Greek and Cyrillic, Microsoft YaHei for Chinese, Yu Gothic for Japanese and Malgun Gothic for Korean.
+  - To use a font of your own, put the .ttf or .otf file in Data\SKSE\Plugins\Hearthpuzzle\Fonts and name it on these
+    lines (leave them empty for the mod's fonts):
+        $HP_FontText    the buttons, hints and messages
+        $HP_FontKeys    the key caps
+        $HP_FontTitle   the big titles
+  - $HP_AllCaps: 1 shows titles and buttons in capitals (in every alphabet that has them). Set it to 0 for scripts
+    without capitals, such as Chinese, Japanese or Korean, or if your language looks wrong in capitals.
+
+Trying it
+  - Set your game to the language, or, without changing the game, put this in Data\SKSE\Plugins\Hearthpuzzle.ini
+    under [General]:  sLanguage = RUSSIAN   (empty = the game's language)
+  - The file is read when the game starts.
+
+Sharing it
+  - A translation patch is just your Hearthpuzzle_<LANGUAGE>.txt, plus any font it names, in the same folders:
+        Data\Interface\Translations\Hearthpuzzle_<LANGUAGE>.txt
+        Data\SKSE\Plugins\Hearthpuzzle\Fonts\<your font>   (only if you named one)
+    Upload it to Nexus as a translation of Hearthpuzzle. No permission is needed. Check a font's licence before
+    including it.
+  - New versions of Hearthpuzzle may add lines. Those show in English until the translation adds them, and the log
+    says how many there are.
