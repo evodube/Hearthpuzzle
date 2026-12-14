@@ -1024,9 +1024,9 @@ namespace Table
 					for (const auto& v : p.outline) {
 						pts.push_back(ToScreen({ o.x + v.x, o.y + v.y }));
 					}
-					// (stronger once it's finished, so the cuts still read on the whole picture)
-					a_dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), IM_COL32(20, 14, 8, g_complete ? 235 : 150), ImDrawFlags_Closed, g_complete ? 1.4f : 1.0f);
-					if (unit > 1.4f) {
+					// (faint once it's finished, so the whole picture shows)
+					a_dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), IM_COL32(20, 14, 8, g_complete ? 60 : 150), ImDrawFlags_Closed, 1.0f);
+					if (unit > 1.4f && !g_complete) {
 						for (auto& q : pts) {
 							q += ImVec2(0.8f, 0.8f);
 						}
